@@ -60,6 +60,38 @@ class QuoteSourceProviderTest extends TestCase
         self::assertNull($this->lookUp('NO-SUCH-SKU', [], []));
     }
 
+    /** A new build reads the cart as it is now, not the prices of an earlier build in the request */
+    public function testANewQuoteForgetsTheItemsBuiltBefore(): void
+    {
+        $factory = $this->createMock(TypeSourceItemInterfaceFactory::class);
+        $factory->method('create')->willReturnCallback(static fn() => new TypeSourceItem());
+        $provider = new QuoteSourceProvider(
+            $this->createMock(ProductPool::class),
+            $factory,
+            $this->createMock(Config::class),
+            $this->createMock(RecurringDataService::class),
+            $this->createMock(VatRate::class)
+        );
+        $item = $this->getMockBuilder(QuoteItem::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getProduct'])
+            ->getMock();
+        $product = $this->createMock(Product::class);
+        $product->method('getTypeId')->willReturn('simple');
+        $item->method('getProduct')->willReturn($product);
+        $item->setData(['item_id' => 7, 'name' => 'Part', 'sku' => 'PART', 'price' => 80.0, 'price_incl_tax' => 100.0, 'qty' => 1]);
+        $quote = $this->createMock(Quote::class);
+
+        $provider->setQuote($quote);
+        self::assertSame(80.0, $provider->generateSourceItem($item, 1)->getPriceExclTax());
+
+        $item->setData('price', 64.0);
+        self::assertSame(80.0, $provider->generateSourceItem($item, 1)->getPriceExclTax());
+
+        $provider->setQuote($quote);
+        self::assertSame(64.0, $provider->generateSourceItem($item, 1)->getPriceExclTax());
+    }
+
     /**
      * @param string|array $reference
      * @param array<int, QuoteItem> $byId

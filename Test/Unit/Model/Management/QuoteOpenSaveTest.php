@@ -216,6 +216,33 @@ class QuoteOpenSaveTest extends TestCase
         self::assertTrue($this->seenBySave['shipping']);
     }
 
+    /** The repository save may rebuild a bundle's children, and its own totals run must not be skipped */
+    public function testTheRepositorySaveCollectsTotalsAgain(): void
+    {
+        $flag = null;
+        $this->quote->method('collectTotals')->willReturnCallback(function () use (&$flag) {
+            $flag = true;
+
+            return $this->quote;
+        });
+        $this->quote->method('__call')->willReturnCallback(function (string $method, array $args) use (&$flag) {
+            if ($method === 'setTotalsCollectedFlag') {
+                $flag = $args[0];
+            }
+
+            return $this->quote;
+        });
+        $seen = 'not saved';
+        $this->replaceTheRepository();
+        $this->quoteRepository->method('save')->willReturnCallback(function () use (&$flag, &$seen) {
+            $seen = $flag;
+        });
+
+        $this->management->recalculateAndSaveQuote();
+
+        self::assertFalse($seen);
+    }
+
     public function testAFlagSetBySomeoneElseIsLeftAlone(): void
     {
         $this->shipping->setShouldIgnoreValidation(true);

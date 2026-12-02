@@ -58,6 +58,9 @@ class ValidateOrderBuilderShippingTest extends TestCase
     private float $quoteShippingInclTax = 0.0;
     private int $totalsCollected = 0;
     private int $quotesSaved = 0;
+    private ?QuoteItem $quoteItem = null;
+    /** @var bool[] Whether the item still had its product options at each repository save */
+    private array $optionsSeenBySave = [];
     private string $assignmentMethod = '';
     private bool $isActive = true;
     private bool $saveFails = false;
@@ -99,6 +102,14 @@ class ValidateOrderBuilderShippingTest extends TestCase
         // Again after the observers of the changed method
         self::assertSame(2, $this->quotesSaved);
         self::assertSame(self::FREE, $this->assignmentMethod);
+    }
+
+    /** Options left by the first save would make the second rebuild a bundle at catalog prices */
+    public function testTheSecondSaveDoesNotRebuildTheItems(): void
+    {
+        $this->validate(self::SCHOOL, self::FREE, 0.0);
+
+        self::assertSame([false, false], $this->optionsSeenBySave);
     }
 
     /**
@@ -553,6 +564,9 @@ class ValidateOrderBuilderShippingTest extends TestCase
             }
 
             $this->quotesSaved++;
+            $this->optionsSeenBySave[] = $this->quoteItem->hasData('product_option');
+            // As the persister leaves them after a save
+            $this->quoteItem->setData('product_option', 'options');
         });
 
         return $repository;
@@ -576,6 +590,7 @@ class ValidateOrderBuilderShippingTest extends TestCase
         $quoteItem->method('getTotalQty')->willReturn(1.0);
         $quoteItem->method('getProductType')->willReturn('simple');
         $quoteItem->method('getChildren')->willReturn([]);
+        $this->quoteItem = $quoteItem;
 
         $address = $this->getMockBuilder(Address::class)
             ->disableOriginalConstructor()

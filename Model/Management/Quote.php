@@ -280,6 +280,9 @@ class Quote extends AbstractManagement
 
         $skipped = $namesMayBeMissing ? $this->skipTheNameCheck($quote) : [];
 
+        // The save may rebuild a bundle's children at catalog prices, so let it collect totals again
+        $quote->setTotalsCollectedFlag(false);
+
         try {
             $this->quoteRepository->save($quote);
         } finally {

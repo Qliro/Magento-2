@@ -67,6 +67,8 @@ class IncrementIdHashResolver implements HashResolverInterface
             if (!$this->isReferenceTaken($reference)) {
                 if ($bumped) {
                     // Persist the new reservation so the eventual placed order uses this id (and not the previously stored one).
+                    // The save may rebuild a bundle's children at catalog prices
+                    $quote->setTotalsCollectedFlag(false);
                     $this->quoteRepository->save($quote);
                 }
                 return $reference;

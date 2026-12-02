@@ -548,6 +548,10 @@ class ValidateOrderBuilder
             }
 
             if ($container->getCanSaveQuote()) {
+                // Options left by the save above would make Magento rebuild a bundle at catalog prices
+                foreach ($this->quote->getAllItems() as $item) {
+                    $item->unsetData('product_option');
+                }
                 $this->getQuoteRepository()->save($this->quote);
             }
         } catch (\Throwable $exception) {
