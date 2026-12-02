@@ -10,6 +10,7 @@ namespace Qliro\QliroOne\Test\Unit\Model\QliroOrder\HashResolver;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
+use Magento\Quote\Model\Quote\Item as QuoteItem;
 use PHPUnit\Framework\TestCase;
 use Qliro\QliroOne\Api\Data\LinkInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
@@ -20,14 +21,20 @@ use Qliro\QliroOne\Model\QliroOrder\HashResolver\IncrementIdHashResolver;
  */
 class IncrementIdHashResolverTest extends TestCase
 {
-    /** The save may rebuild a bundle's children at catalog prices, so it must collect the totals again */
-    public function testABumpedReservationIsSavedWithFreshTotals(): void
+    /** Options left by an earlier save would make this one rebuild a bundle at catalog prices */
+    public function testABumpedReservationIsSavedWithoutRebuildingTheItems(): void
     {
+        $item = $this->getMockBuilder(QuoteItem::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods([])
+            ->getMock();
+        $item->setData('product_option', 'options');
         $quote = $this->getMockBuilder(Quote::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['reserveOrderId'])
+            ->onlyMethods(['reserveOrderId', 'getAllItems'])
             ->getMock();
-        $quote->setReservedOrderId('100')->setTotalsCollectedFlag(true);
+        $quote->method('getAllItems')->willReturn([$item]);
+        $quote->setReservedOrderId('100');
         $quote->method('reserveOrderId')->willReturnCallback(fn() => $quote->setReservedOrderId('101'));
 
         $links = $this->createMock(LinkRepositoryInterface::class);
@@ -41,8 +48,8 @@ class IncrementIdHashResolverTest extends TestCase
         $seen = null;
         $repository = $this->createMock(CartRepositoryInterface::class);
         $repository->expects(self::once())->method('save')->willReturnCallback(
-            function () use ($quote, &$seen) {
-                $seen = $quote->getTotalsCollectedFlag();
+            function () use ($item, &$seen) {
+                $seen = $item->hasData('product_option');
             }
         );
 

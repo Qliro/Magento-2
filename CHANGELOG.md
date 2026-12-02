@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- A cart with a dynamic bundle could be declined at validation with "lines differ": when the buyer's details came in, the cart was saved twice in one request, Magento gave the bundle's parts their catalog price with VAT on the second save, and Qliro got that price as the price without VAT. Every save of the cart through Magento now recalculates the totals after Magento rebuilds the bundle, also in the validation callback, and the order lines are built from the cart as it is, not from lines built earlier in the request
+- A cart with a dynamic bundle could be declined at validation with "lines differ": when the buyer's details came in, the cart was saved twice in one request, Magento gave the bundle's parts their catalog price with VAT on the second save, and Qliro got that price as the price without VAT. The module's saves of the cart no longer let Magento rebuild the bundle, also in the validation callback, and the order lines are built from the cart as it is, not from lines built earlier in the request
 
 ## [1.9.3] - 2026-11-27
 

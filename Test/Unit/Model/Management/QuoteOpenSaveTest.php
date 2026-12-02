@@ -15,6 +15,7 @@ use Magento\Quote\Api\Data\ShippingAssignmentInterface;
 use Magento\Quote\Api\Data\ShippingInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\Quote\Address;
+use Magento\Quote\Model\Quote\Item as QuoteItem;
 use Magento\Quote\Model\Quote\Payment;
 use Magento\Quote\Model\QuoteRepository\LoadHandler;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -46,6 +47,8 @@ class QuoteOpenSaveTest extends TestCase
     /** @var array{billing: mixed, shipping: mixed}|null The flags as the repository save saw them */
     private ?array $seenBySave = null;
     private ?array $seenByNestedSave = null;
+    /** @var QuoteItem[] */
+    private array $items = [];
     private QuoteManagement $management;
 
     protected function setUp(): void
@@ -59,7 +62,7 @@ class QuoteOpenSaveTest extends TestCase
         $quote->method('getShippingAddress')->willReturn($this->shipping);
         $quote->method('isVirtual')->willReturn(false);
         $quote->method('getCustomer')->willReturn($this->createMock(CustomerInterface::class));
-        $quote->method('getAllItems')->willReturn([]);
+        $quote->method('getAllItems')->willReturnCallback(fn() => $this->items);
         $quote->method('getPayment')->willReturn($this->createMock(Payment::class));
 
         $this->quoteRepository = $this->createMock(CartRepositoryInterface::class);
@@ -216,26 +219,19 @@ class QuoteOpenSaveTest extends TestCase
         self::assertTrue($this->seenBySave['shipping']);
     }
 
-    /** The repository save may rebuild a bundle's children, and its own totals run must not be skipped */
-    public function testTheRepositorySaveCollectsTotalsAgain(): void
+    /** Options left by an earlier save would make the repository save rebuild a bundle at catalog prices */
+    public function testTheSaveDoesNotRebuildTheItems(): void
     {
-        $flag = null;
-        $this->quote->method('collectTotals')->willReturnCallback(function () use (&$flag) {
-            $flag = true;
-
-            return $this->quote;
-        });
-        $this->quote->method('__call')->willReturnCallback(function (string $method, array $args) use (&$flag) {
-            if ($method === 'setTotalsCollectedFlag') {
-                $flag = $args[0];
-            }
-
-            return $this->quote;
-        });
-        $seen = 'not saved';
+        $item = $this->getMockBuilder(QuoteItem::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods([])
+            ->getMock();
+        $item->setData('product_option', 'options');
+        $this->items = [$item];
+        $seen = null;
         $this->replaceTheRepository();
-        $this->quoteRepository->method('save')->willReturnCallback(function () use (&$flag, &$seen) {
-            $seen = $flag;
+        $this->quoteRepository->method('save')->willReturnCallback(function () use ($item, &$seen) {
+            $seen = $item->hasData('product_option');
         });
 
         $this->management->recalculateAndSaveQuote();
