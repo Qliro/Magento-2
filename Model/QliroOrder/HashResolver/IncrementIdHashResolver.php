@@ -67,6 +67,10 @@ class IncrementIdHashResolver implements HashResolverInterface
             if (!$this->isReferenceTaken($reference)) {
                 if ($bumped) {
                     // Persist the new reservation so the eventual placed order uses this id (and not the previously stored one).
+                    // Options left by an earlier save would make Magento rebuild a bundle at catalog prices
+                    foreach ($quote->getAllItems() as $item) {
+                        $item->unsetData('product_option');
+                    }
                     $this->quoteRepository->save($quote);
                 }
                 return $reference;

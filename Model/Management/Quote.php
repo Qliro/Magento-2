@@ -280,6 +280,11 @@ class Quote extends AbstractManagement
 
         $skipped = $namesMayBeMissing ? $this->skipTheNameCheck($quote) : [];
 
+        // Options left by an earlier save would make Magento rebuild a bundle at catalog prices
+        foreach ($quote->getAllItems() as $item) {
+            $item->unsetData('product_option');
+        }
+
         try {
             $this->quoteRepository->save($quote);
         } finally {

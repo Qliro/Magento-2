@@ -160,6 +160,7 @@ class QuoteSourceProvider implements TypeSourceProviderInterface
     public function setQuote($quote)
     {
         $this->quote = $quote;
+        $this->sourceItems = [];
     }
 
     /**
