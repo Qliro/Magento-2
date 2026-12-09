@@ -117,12 +117,24 @@ class CustomerBuilderTest extends TestCase
         self::assertSame('buyer@example.com', $customer->getEmail());
     }
 
-    public function testAnEmailOnTheAddressWinsOverTheGuestEmail(): void
+    /**
+     * The address keeps the email set-payment-information saved before the guest corrected it
+     */
+    public function testTheGuestEmailWinsOverAStaleOneOnTheAddress(): void
     {
-        $this->shippingAddress->addData(['firstname' => 'Kristine', 'lastname' => 'Moen', 'email' => 'stored@example.com']);
+        $this->shippingAddress->addData(['firstname' => 'Kristine', 'lastname' => 'Moen', 'email' => 'typo@example.com']);
         $this->quote->method('getData')->willReturnCallback(
             fn ($key = '') => $key === GuestEmail::QUOTE_KEY ? 'buyer@example.com' : null
         );
+
+        $customer = $this->builder->setQuote($this->quote)->setCustomer(null)->create();
+
+        self::assertSame('buyer@example.com', $customer->getEmail());
+    }
+
+    public function testTheAddressEmailIsSentWithoutAGuestEmail(): void
+    {
+        $this->shippingAddress->addData(['firstname' => 'Kristine', 'lastname' => 'Moen', 'email' => 'stored@example.com']);
 
         $customer = $this->builder->setQuote($this->quote)->setCustomer(null)->create();
 

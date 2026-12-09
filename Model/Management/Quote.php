@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace Qliro\QliroOne\Model\Management;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\DataObject;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
@@ -36,6 +37,7 @@ use Magento\Quote\Model\Quote as ModelQuote;
 use Magento\Quote\Model\Quote\Address as QuoteAddress;
 use Magento\Quote\Model\QuoteRepository\LoadHandler;
 use Qliro\QliroOne\Helper\Data as Helper;
+use Qliro\QliroOne\Model\Quote\GuestEmail;
 use Qliro\QliroOne\Service\General\LinkService;
 
 /**
@@ -130,6 +132,8 @@ class Quote extends AbstractManagement
 
     private CountrySelect $countrySelectManagement;
 
+    private GuestEmail $guestEmail;
+
     /**
      * Inject dependencies
      * @param Config $qliroConfig
@@ -149,6 +153,7 @@ class Quote extends AbstractManagement
      * @param ManagerInterface $eventManager,
      * @param LoadHandler $loadHandler
      * @param CountrySelect $countrySelectManagement
+     * @param GuestEmail|null $guestEmail
      */
     public function __construct(
         Config $qliroConfig,
@@ -167,7 +172,8 @@ class Quote extends AbstractManagement
         Helper $helper,
         ManagerInterface $eventManager,
         LoadHandler $loadHandler,
-        CountrySelect $countrySelectManagement
+        CountrySelect $countrySelectManagement,
+        ?GuestEmail $guestEmail = null
     ) {
         $this->qliroConfig = $qliroConfig;
         $this->linkService = $merchantReferenceGenerator;
@@ -186,6 +192,8 @@ class Quote extends AbstractManagement
         $this->eventManager = $eventManager;
         $this->loadHandler = $loadHandler;
         $this->countrySelectManagement = $countrySelectManagement;
+        // An optional constructor argument is never auto wired
+        $this->guestEmail = $guestEmail ?? ObjectManager::getInstance()->get(GuestEmail::class);
     }
 
     /**
@@ -419,6 +427,8 @@ class Quote extends AbstractManagement
 
             $hash = $this->generateUpdateHash($quote);
             $link->setQuoteSnapshot($hash);
+            $customerInformation = $quote->getCustomerId() ? null : $request->getCustomerInformation();
+            $link->setGuestEmailHash($this->guestEmail->hash($customerInformation ? $customerInformation->getEmail() : null));
             $link->setIsActive(true);
             $link->setReference($orderReference);
             $link->setQliroOrderId($orderId);

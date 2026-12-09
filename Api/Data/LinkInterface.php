@@ -31,6 +31,7 @@ interface LinkInterface
     const FIELD_INGRID_SHIPPING_AMOUNT = 'ingrid_shipping_amount';
     const FIELD_IS_LOCKED = 'is_locked';
     const FIELD_VALIDATED_AT = 'validated_at';
+    const FIELD_GUEST_EMAIL_HASH = 'guest_email_hash';
 
     /**
      * Get ID
@@ -150,6 +151,13 @@ interface LinkInterface
      * @return string|null
      */
     public function getValidatedAt(): ?string;
+
+    /**
+     * Get the hash of the guest email the Qliro order was created with, null when it had none
+     *
+     * @return string|null
+     */
+    public function getGuestEmailHash(): ?string;
 
     /**
      * Set ID
@@ -286,4 +294,12 @@ interface LinkInterface
      * @return $this
      */
     public function setValidatedAt(?string $value): LinkInterface;
+
+    /**
+     * Set the hash of the guest email the Qliro order was created with
+     *
+     * @param string|null $value
+     * @return $this
+     */
+    public function setGuestEmailHash(?string $value): LinkInterface;
 }

@@ -1431,7 +1431,7 @@ parameters:
 		-
 			message: '#^Call to an undefined method Qliro\\QliroOne\\Model\\Management\\AbstractManagement\:\:getLinkFromQuote\(\)\.$#'
 			identifier: method.notFound
-			count: 2
+			count: 3
 			path: Model/Management/QliroOrder.php
 
 		-

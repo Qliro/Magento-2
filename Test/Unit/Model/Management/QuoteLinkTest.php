@@ -35,6 +35,7 @@ use Qliro\QliroOne\Model\Management\Quote as QuoteManagement;
 use Qliro\QliroOne\Model\QliroOrder\Builder\CreateRequestBuilder;
 use Qliro\QliroOne\Model\QliroOrder\Builder\UpdateRequestBuilder;
 use Qliro\QliroOne\Model\QliroOrder\Converter\CustomerConverter;
+use Qliro\QliroOne\Model\Quote\GuestEmail;
 use Qliro\QliroOne\Service\General\LinkService;
 
 /**
@@ -109,7 +110,8 @@ class QuoteLinkTest extends TestCase
             $this->createMock(Helper::class),
             $this->createMock(ManagerInterface::class),
             $this->createMock(LoadHandler::class),
-            $this->createMock(CountrySelect::class)
+            $this->createMock(CountrySelect::class),
+            $this->createMock(GuestEmail::class)
         );
         $this->management->setQuote($this->quote);
     }
