@@ -45,6 +45,7 @@
         <column xsi:type="float" name="unifaun_shipping_amount" default="0" scale="4" precision="10" nullable="true" comment="If unifaun is used it stores the freight amount here for the shipping method to read" />
         <column xsi:type="smallint" name="is_locked" unsigned="true" nullable="false" default="0" comment="Flag indicating locked quote for payment" />
         <column xsi:type="timestamp" name="validated_at" nullable="true" comment="When Qliro validated the order, after which the quote must not change" />
+        <column xsi:type="varchar" name="guest_email_hash" nullable="true" length="64" comment="Keyed hash of the guest email the Qliro order was created with" />
         <constraint xsi:type="primary" referenceId="PRIMARY">
             <column name="link_id" />
         </constraint>

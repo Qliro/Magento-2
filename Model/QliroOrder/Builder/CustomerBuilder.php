@@ -195,6 +195,13 @@ class CustomerBuilder
             return $this->customer->getEmail();
         }
 
+        // What the guest typed last, the addresses can still hold the one they corrected
+        $guestEmail = GuestEmail::read($this->quote);
+
+        if ($guestEmail !== null) {
+            return $guestEmail;
+        }
+
         if ($this->quote->getShippingAddress() && $this->quote->getShippingAddress()->getEmail()) {
             return $this->quote->getShippingAddress()->getEmail();
         }
@@ -203,9 +210,7 @@ class CustomerBuilder
             return $this->quote->getBillingAddress()->getEmail();
         }
 
-        $guestEmail = $this->quote->getData(GuestEmail::QUOTE_KEY);
-
-        return is_string($guestEmail) && $guestEmail !== '' ? $guestEmail : null;
+        return null;
     }
 
     /**

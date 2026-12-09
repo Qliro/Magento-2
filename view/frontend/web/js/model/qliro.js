@@ -195,7 +195,9 @@ define([
      * checkout over a field they filled in minutes ago.
      */
     function syncGuestEmail(email) {
-        if (!email || quote.guestEmail === email) {
+        // The native checkout owns it in the iframe mode, and the quote can still hold the one the
+        // guest has since corrected, so it only fills a field that is still empty
+        if (!email || quote.guestEmail === email || (isIframeMode() && quote.guestEmail)) {
             return;
         }
 
@@ -254,6 +256,9 @@ define([
     var refreshQueued = false;
     // Bumped when a widget is taken off the page, so an answer meant for it is not applied to the next
     var checkoutGeneration = 0;
+
+    // Between the widget's payment start and end, the order it pays must stay on the page
+    var paymentInProgress = false;
 
     /**
      * window.q1 is created by Qliro's own script, loaded by the snippet on this page, and nothing
@@ -497,6 +502,10 @@ define([
 
         isIframeMode: isIframeMode,
 
+        isPaymentInProgress: function() {
+            return paymentInProgress;
+        },
+
         onCheckoutLoaded: function() {
             qliroSuccessDebug('onCheckoutLoaded', window.q1);
 
@@ -545,6 +554,12 @@ define([
         },
 
         onPaymentDeclined: function(declineReason) {
+            paymentInProgress = false;
+            // The buyer pays again, so an email corrected during the attempt is applied now. The
+            // fetch keeps the old order until the quote is unlocked, so it waits for the unlock.
+            sendQueuedUpdate(config.unlockQuoteUrl, {quoteId: quote.getQuoteId()}).always(function() {
+                $(document).trigger('qliro:paymentDeclined');
+            });
             $(".opc-block-summary").show();
             $(".discount-code").show();
             qliroSuccessDebug('onPaymentDeclined', declineReason);
@@ -565,6 +580,7 @@ define([
         },
 
         onPaymentProcessStart: function() {
+            paymentInProgress = true;
             $(".opc-block-summary").hide();
             $(".discount-code").hide();
             sendQueuedUpdate(config.lockQuoteUrl, {quoteId: quote.getQuoteId()}).then(
@@ -579,6 +595,7 @@ define([
         },
 
         onPaymentProcessEnd: function() {
+            paymentInProgress = false;
             $(".opc-block-summary").show();
             $(".discount-code").show();
             sendQueuedUpdate(config.unlockQuoteUrl, {quoteId: quote.getQuoteId()}).then(
@@ -657,6 +674,7 @@ define([
      */
     qliroModel.forgetCheckout = function() {
         checkoutGeneration++;
+        paymentInProgress = false;
         clearTimeout(unlockWatchdog);
         unlockWatchdog = null;
         watchPending = false;

@@ -293,4 +293,23 @@ class Link extends AbstractModel implements LinkInterface
         $this->setData(self::FIELD_VALIDATED_AT, $value);
         return $this;
     }
+
+    /**
+     * @inheritDoc
+     */
+    public function getGuestEmailHash(): ?string
+    {
+        $value = $this->getData(self::FIELD_GUEST_EMAIL_HASH);
+
+        return $value === null ? null : (string)$value;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function setGuestEmailHash(?string $value): LinkInterface
+    {
+        $this->setData(self::FIELD_GUEST_EMAIL_HASH, $value);
+        return $this;
+    }
 }

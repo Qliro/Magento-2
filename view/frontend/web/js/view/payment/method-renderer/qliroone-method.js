@@ -6,15 +6,20 @@
 define([
         'jquery',
         'ko',
+        'underscore',
         'Magento_Checkout/js/view/payment/default',
         'Magento_Checkout/js/model/quote',
+        'Magento_Checkout/js/model/step-navigator',
         'Magento_Customer/js/customer-data',
         'Qliro_QliroOne/js/model/config',
         'Qliro_QliroOne/js/model/qliro',
         'mage/translate'
     ],
-    function ($, ko, Component, quote, customerData, config, qliro, $t) {
+    function ($, ko, _, Component, quote, stepNavigator, customerData, config, qliro, $t) {
         'use strict';
+
+        // Never equal to an email, so a widget whose order kept the old one counts as changed
+        var EMAIL_NOT_APPLIED = '\u0000not applied';
 
         return Component.extend({
             defaults: {
@@ -32,6 +37,15 @@ define([
 
             /** A quote change arrived while the snippet was loading, so the order it builds is stale. */
             quoteChangedWhileLoading: false,
+
+            /** The guest email the mounted snippet was fetched with. */
+            snippetEmail: null,
+
+            /** Counts snippet fetches, so only the latest one answers for the page. */
+            snippetRequest: 0,
+
+            /** A reload for a changed email took the widget off and has not mounted a new one yet. */
+            emailReloadPending: false,
 
             /** @inheritdoc */
             initialize: function () {
@@ -101,6 +115,34 @@ define([
                     self.quoteChanged();
                 });
 
+                // Core keeps the guest email in a plain property, so it is checked when the guest is done
+                // with it. A physical cart has the field on the shipping step, and shows the payment step
+                // once the address and delivery are saved.
+                this.paymentStep = _.find(stepNavigator.steps(), function (step) {
+                    return step.code === 'payment';
+                }) || null;
+
+                if (this.paymentStep) {
+                    this.paymentStep.isVisible.subscribe(function (visible) {
+                        if (visible) {
+                            self.reloadForChangedEmail(true);
+                        }
+                    });
+                }
+
+                $(document).off('qliro:paymentDeclined.qliroEmail').on('qliro:paymentDeclined.qliroEmail', function () {
+                    self.reloadForChangedEmail();
+                });
+
+                // A virtual cart has the field next to the widget, leaving it is the moment to act on
+                $(document).off('focusout.qliroEmail').on('focusout.qliroEmail', '#customer-email', function () {
+                    setTimeout(function () {
+                        if ($(self.iframeContainer).is(':visible')) {
+                            self.reloadForChangedEmail();
+                        }
+                    }, 0);
+                });
+
                 return this;
             },
 
@@ -118,6 +160,51 @@ define([
                 } else if (this.isSnippetPending()) {
                     this.quoteChangedWhileLoading = true;
                 }
+            },
+
+            /**
+             * Qliro locks the buyer to the email its order was created with, so an email the guest
+             * corrected needs a new widget, for which the backend creates a new order. A fetch on its way is redone
+             * when it answers, see loadSnippet.
+             *
+             * @param {Boolean} [afterStepChange] the shipping step saves the quote after this fetch
+             */
+            reloadForChangedEmail: function (afterStepChange) {
+                // A reload that failed left no widget, so the next check fetches one
+                if (!this.iframeMounted) {
+                    if (this.emailReloadPending && this.isSelected() && !this.isSnippetPending() &&
+                        document.body.contains(this.iframeContainer)
+                    ) {
+                        this.loadSnippet();
+                    }
+
+                    return;
+                }
+
+                // A renderer the payment list has replaced keeps its subscriptions, not the widget
+                if (!this.isEmailChanged() || !document.body.contains(this.iframeContainer) ||
+                    qliro.isPaymentInProgress() || !this.isQuotePayable()
+                ) {
+                    return;
+                }
+
+                this.teardownIframe();
+                this.emailReloadPending = true;
+                this.loadSnippet();
+                this.quoteChangedWhileLoading = !!afterStepChange;
+            },
+
+            /**
+             * The guest email differs from the one the snippet was fetched with. A snippet fetched
+             * without one left the email to the buyer in Qliro.
+             *
+             * @returns {Boolean}
+             */
+            isEmailChanged: function () {
+                var email = String(quote.guestEmail || '').trim().toLowerCase(),
+                    snippetEmail = String(this.snippetEmail || '').trim().toLowerCase();
+
+                return this.isSelected() && !!email && !!snippetEmail && email !== snippetEmail;
             },
 
             /**
@@ -187,7 +274,8 @@ define([
              * bootstrap script inside the snippet runs, so they are registered first.
              */
             loadSnippet: function () {
-                var self = this;
+                var self = this,
+                    request;
 
                 if (this.iframeLoading || this.iframeMounted || !this.isQuotePayable()) {
                     return;
@@ -196,22 +284,26 @@ define([
                 this.iframeLoading = true;
                 this.quoteChangedWhileLoading = false;
                 this.isIframeBusy(true);
+                this.snippetEmail = quote.guestEmail || '';
+                request = ++this.snippetRequest;
                 qliro.registerCallbacks();
 
                 $.ajax({
                     url: config.getSnippetUrl + '?token=' + encodeURIComponent(config.securityToken),
                     method: 'POST',
                     // Core stores a guest's email only with set-payment-information, sent alongside
-                    data: {email: quote.guestEmail || ''}
+                    data: {email: this.snippetEmail}
                 }).always(function () {
-                    self.iframeLoading = false;
-                    self.isIframeBusy(false);
+                    if (request === self.snippetRequest) {
+                        self.iframeLoading = false;
+                        self.isIframeBusy(false);
+                    }
                 }).then(
                     function (data) {
-                        // The buyer left Qliro while this was in flight. Tearing down cannot
-                        // cancel the request, so the response is dropped here instead of mounting
-                        // a live widget into the panel of a method that is no longer chosen.
-                        if (!self.isSelected()) {
+                        // The buyer left Qliro while this was in flight, or a later fetch answers for
+                        // the page. Tearing down cannot cancel the request, so the response is dropped
+                        // here instead of mounting a live widget nobody asked for.
+                        if (!self.isSelected() || request !== self.snippetRequest) {
                             return;
                         }
 
@@ -222,11 +314,36 @@ define([
                             return;
                         }
 
+                        // The guest corrected the email meanwhile, so this order is not the one to show.
+                        // Never mounted, so none of its scripts run.
+                        if (self.isEmailChanged() && self.isQuotePayable()) {
+                            self.emailReloadPending = true;
+                            self.loadSnippet();
+                            // The step change behind the edit may have saved the quote after the fetch
+                            self.quoteChangedWhileLoading = true;
+
+                            return;
+                        }
+
+                        // The order kept its old email, so the next check still sees a change
+                        if (data && data.emailApplied === false && self.snippetEmail) {
+                            self.snippetEmail = EMAIL_NOT_APPLIED;
+                        }
+
                         self.snippetHtml = (data && data.snippet) || '';
                         self.renderSnippet();
                     },
                     function (response) {
                         var data = response.responseJSON || {};
+
+                        if (request !== self.snippetRequest) {
+                            return;
+                        }
+
+                        // A fetch the email changed under is tried again at the next check
+                        if (self.isEmailChanged()) {
+                            self.emailReloadPending = true;
+                        }
 
                         self.messageContainer.addErrorMessage({
                             message: data.error || $t('Qliro checkout could not be loaded. Please try again.')
@@ -288,6 +405,7 @@ define([
                 // Set last: a throw above leaves the flag down, so the buyer can retry by
                 // choosing the method again instead of facing an empty panel for good.
                 this.iframeMounted = true;
+                this.emailReloadPending = false;
 
                 if (this.quoteChangedWhileLoading) {
                     this.quoteChangedWhileLoading = false;
@@ -329,6 +447,9 @@ define([
                 // calling null throws where calling this does nothing.
                 window.q1Ready = function () {};
                 window.q1 = null;
+                // A fetch still on its way belongs to the widget taken off
+                this.snippetRequest++;
+                this.isIframeBusy(false);
 
                 // The handlers that were bound to that widget go with it, so the next one binds
                 // its own instead of being left with none.
