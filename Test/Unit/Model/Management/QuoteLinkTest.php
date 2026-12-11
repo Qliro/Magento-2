@@ -53,6 +53,7 @@ class QuoteLinkTest extends TestCase
     private QliroOrderCreateRequestInterface&MockObject $request;
     private QliroOrderUpdateRequestInterface&MockObject $updateRequest;
     private LinkInterface&MockObject $link;
+    private LinkInterface&MockObject $blankLink;
     private Quote&MockObject $quote;
     private QuoteManagement $management;
 
@@ -68,7 +69,8 @@ class QuoteLinkTest extends TestCase
         $this->logManager = $this->createMock(LogManager::class);
 
         $linkFactory = $this->createMock(LinkInterfaceFactory::class);
-        $linkFactory->method('create')->willReturn($this->createMock(LinkInterface::class));
+        $this->blankLink = $this->createMock(LinkInterface::class);
+        $linkFactory->method('create')->willReturn($this->blankLink);
 
         $this->request = $this->createMock(QliroOrderCreateRequestInterface::class);
         $createRequestBuilder = $this->createMock(CreateRequestBuilder::class);
@@ -170,6 +172,16 @@ class QuoteLinkTest extends TestCase
         ]);
         $this->merchantApi->expects(self::once())->method('createOrder')->willReturn(4242);
         $this->linkRepository->expects(self::once())->method('save');
+
+        $this->management->getLinkFromQuote();
+    }
+
+    public function testANewLinkHasNoShippingAmountYet(): void
+    {
+        $this->request->method('getOrderItems')->willReturn([$this->line(QliroOrderItemInterface::TYPE_PRODUCT)]);
+        $this->merchantApi->method('createOrder')->willReturn(4242);
+        $this->blankLink->expects(self::once())->method('setUnifaunShippingAmount')->with(null);
+        $this->blankLink->expects(self::once())->method('setIngridShippingAmount')->with(null);
 
         $this->management->getLinkFromQuote();
     }

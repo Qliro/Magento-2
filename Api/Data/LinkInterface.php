@@ -126,14 +126,14 @@ interface LinkInterface
     /**
      * Get unifaun shipping amount
      *
-     * @return float
+     * @return float|null
      */
     public function getUnifaunShippingAmount();
 
     /**
      * Get ingrid shipping amount
      *
-     * @return float
+     * @return float|null
      */
     public function getIngridShippingAmount();
 
