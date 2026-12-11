@@ -444,6 +444,9 @@ class Quote extends AbstractManagement
         $link->setRemoteIp($this->helper->getRemoteIp());
         $link->setIsActive(true);
         $link->setQuoteId($quoteId);
+        // Null, not the column's old default of 0: zero is a free delivery
+        $link->setUnifaunShippingAmount(null);
+        $link->setIngridShippingAmount(null);
         return $link;
     }
 
@@ -850,7 +853,9 @@ class Quote extends AbstractManagement
             $quote = $this->getQuote();
             if ($this->qliroConfig->isUnifaunEnabled($quote->getStoreId())) {
                 $link = $this->linkRepository->getByQuoteId($quote->getId());
-                if ($link->getUnifaunShippingAmount() != $container->getData('shipping_price')) {
+                if (($link->getUnifaunShippingAmount() === null && $container->getData('shipping_price') !== null)
+                    || $link->getUnifaunShippingAmount() != $container->getData('shipping_price')
+                ) {
                     // Before the write, not after it: the amount is saved to the link here, and a
                     // refusal that came later left the link carrying a price the quote never took
                     $this->refuseAfterValidation($refuseAfterValidation);
@@ -861,7 +866,9 @@ class Quote extends AbstractManagement
             }
             if ($this->qliroConfig->isIngridEnabled($quote->getStoreId())) {
                 $link = $this->linkRepository->getByQuoteId($quote->getId());
-                if ($link->getIngridShippingAmount() != $container->getData('shipping_price')) {
+                if (($link->getIngridShippingAmount() === null && $container->getData('shipping_price') !== null)
+                    || $link->getIngridShippingAmount() != $container->getData('shipping_price')
+                ) {
                     $this->refuseAfterValidation($refuseAfterValidation);
                     $link->setIngridShippingAmount($container->getData('shipping_price'));
                     $this->linkRepository->save($link);

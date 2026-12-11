@@ -104,7 +104,7 @@ class Unifaun extends \Magento\Shipping\Model\Carrier\AbstractCarrier implements
         $quoteId = $this->quoteId;
         try {
             $link = $this->linkRepository->getByQuoteId($quoteId);
-            if ($link->getUnifaunShippingAmount()) {
+            if ($link->getUnifaunShippingAmount() !== null) {
                 $shippingPrice = $link->getUnifaunShippingAmount();
             } else {
                 $configPrice = $this->getConfigData('price');
