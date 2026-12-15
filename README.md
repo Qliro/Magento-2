@@ -1,6 +1,15 @@
 # Qliro One Checkout for Magento 2
 Qliro One for Magento 2 is an extension that integrates the Qliro One payment and checkout service into the Magento 2 e-commerce platform. Qliro One is a Nordic payment solution offering invoice, part payment, card payment, and direct bank payment options. The Magento 2 module enables seamless embedding of Qliro’s hosted checkout within the store, supporting features such as dynamic shipping options, order management synchronization, and compliance with local payment regulations. The module is a fully functional implementation of a custom checkout that uses Qliro One functionality through its API.
 
+## Versions
+
+This branch, `main`, holds version 1 of `qliro/module-qliroone`: the Qliro One module described here.
+Version 2 is the new Qliro module for Magento 2, a different module under the same package name. It
+lives on the [`2.x`](https://github.com/Qliro/Magento-2/tree/2.x) branch, and its
+[install and upgrade guide](https://github.com/Qliro/Magento-2/blob/2.x/INSTALL.md) covers moving
+from version 1 and staying on it. To stay on version 1, keep a rule such as `"qliro/module-qliroone":
+"^1.9"` in your `composer.json`.
+
 All documentation, setup guides, and troubleshooting instructions are maintained in the **Wiki**.
 
 ### 👉 [Go to the Wiki](https://github.com/Qliro/Magento-2/wiki)
