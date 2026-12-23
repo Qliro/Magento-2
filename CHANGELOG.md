@@ -1,11 +1,17 @@
 # Change Log
 
-## [1.9.6] - 2026-12-12
+## [1.9.9] - 2026-12-23
 
 ### Fixed
 
 - With shipping prices that include VAT, the delivery options sent to Qliro carried the same price with and without VAT: the rates were collected again after the totals and overwrote the price without VAT. They are now collected once, inside the totals
 - A free delivery from nShift (Unifaun) or Ingrid was charged at the carrier's fallback price, which can be 999999999, and a first price of zero was not stored. Zero is now a price; the fallback is used only when no price is known. A new link starts with no nShift price instead of 0, so the fallback still covers a checkout Qliro has not reported a price for
+
+## [1.9.7] - 2026-12-23
+
+### Fixed
+
+- On Magento 2.4.9 the checkout started over when the Qliro order had the buyer's name but no mobile number yet: Magento refused to save the cart without a phone number. While the checkout is open the cart is now saved whichever address field is missing, not only the name. Validating and placing the order still check the address in full
 
 ## [1.9.4] - 2026-12-02
 
