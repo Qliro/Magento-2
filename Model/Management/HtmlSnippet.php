@@ -15,6 +15,7 @@ use Qliro\QliroOne\Model\Exception\AlreadyPlacedException;
 use Qliro\QliroOne\Model\Exception\NoOrderLinesException;
 use Qliro\QliroOne\Model\Exception\UnsupportedQuoteException;
 use Qliro\QliroOne\Model\Logger\Manager;
+use Qliro\QliroOne\Model\Quote\GuestEmail;
 use Magento\Framework\App\Response\Http;
 use \Qliro\QliroOne\Api\LinkRepositoryInterface;
 /**
@@ -58,6 +59,13 @@ class HtmlSnippet extends AbstractManagement
     public function fetch(): string
     {
         try {
+            $link = $this->linkRepository->getByQuoteId((int)$this->getQuote()->getId());
+
+            // A payment under way keeps the order it pays, whatever email the guest typed since
+            if ($link->getIsLocked() || $link->getValidatedAt() !== null) {
+                $this->getQuote()->unsetData(GuestEmail::QUOTE_KEY);
+            }
+
             $this->linkRepository->unlock((int)$this->getQuote()->getId());
         } catch (NoSuchEntityException $exception) {
             // No link for this quote yet, so there is nothing to unlock

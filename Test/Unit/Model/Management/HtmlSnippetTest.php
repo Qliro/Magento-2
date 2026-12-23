@@ -16,6 +16,7 @@ use Magento\Quote\Model\Quote;
 use Magento\Store\Model\Store;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Qliro\QliroOne\Api\Data\LinkInterface;
 use Qliro\QliroOne\Api\Data\QliroOrderInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
 use Qliro\QliroOne\Model\Exception\AlreadyPlacedException;
@@ -24,6 +25,7 @@ use Qliro\QliroOne\Model\Exception\UnsupportedQuoteException;
 use Qliro\QliroOne\Model\Logger\Manager;
 use Qliro\QliroOne\Model\Management\HtmlSnippet;
 use Qliro\QliroOne\Model\Management\QliroOrder;
+use Qliro\QliroOne\Model\Quote\GuestEmail;
 
 /**
  * @see \Qliro\QliroOne\Model\Management\HtmlSnippet
@@ -41,6 +43,12 @@ class HtmlSnippetTest extends TestCase
     private LinkRepositoryInterface&MockObject $linkRepository;
     private MessageManager&MockObject $messageManager;
     private HtmlSnippet $htmlSnippet;
+    private Quote&MockObject $quote;
+
+    /**
+     * The link the quote has, null for none.
+     */
+    private ?LinkInterface $link = null;
 
     protected function setUp(): void
     {
@@ -49,6 +57,10 @@ class HtmlSnippetTest extends TestCase
         $this->logManager = $this->createMock(Manager::class);
         $this->http = $this->createMock(Http::class);
         $this->linkRepository = $this->createMock(LinkRepositoryInterface::class);
+        $this->link = $this->createMock(LinkInterface::class);
+        $this->linkRepository->method('getByQuoteId')->willReturnCallback(function () {
+            return $this->link ?? throw new NoSuchEntityException();
+        });
 
         $store = $this->createMock(Store::class);
         $store->method('getUrl')->willReturnMap([
@@ -60,6 +72,7 @@ class HtmlSnippetTest extends TestCase
         $quote = $this->createMock(Quote::class);
         $quote->method('getId')->willReturn(self::QUOTE_ID);
         $quote->method('getStore')->willReturn($store);
+        $this->quote = $quote;
 
         $this->htmlSnippet = new HtmlSnippet(
             $this->qliroOrder,
@@ -80,9 +93,31 @@ class HtmlSnippetTest extends TestCase
         self::assertSame(self::SNIPPET, $this->htmlSnippet->fetch());
     }
 
+    /**
+     * The fetch unlocks the link, so what it says about a payment is read before
+     */
+    public function testAPaymentUnderWayKeepsItsOrderWhateverTheGuestEmail(): void
+    {
+        $link = $this->createMock(LinkInterface::class);
+        $link->method('getIsLocked')->willReturn(true);
+        $this->link = $link;
+        $this->quote->expects(self::once())->method('unsetData')->with(GuestEmail::QUOTE_KEY);
+        $this->qliroOrderAnswers(self::SNIPPET);
+
+        $this->htmlSnippet->fetch();
+    }
+
+    public function testAnOpenCheckoutKeepsTheGuestEmail(): void
+    {
+        $this->quote->expects(self::never())->method('unsetData');
+        $this->qliroOrderAnswers(self::SNIPPET);
+
+        $this->htmlSnippet->fetch();
+    }
+
     public function testFetchWithoutALinkStillReturnsTheSnippet(): void
     {
-        $this->linkRepository->method('unlock')->willThrowException(new NoSuchEntityException());
+        $this->link = null;
         $this->qliroOrderAnswers(self::SNIPPET);
 
         self::assertSame(self::SNIPPET, $this->htmlSnippet->fetch());

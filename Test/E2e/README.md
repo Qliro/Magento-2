@@ -7,11 +7,14 @@ They need a local Magento with this module installed. Qliro itself is not involv
 them: the seeder places orders through the module's own placement path with a Qliro order fixture
 in place of the merchant API, so no credentials and no test merchant are required.
 
-Two tests are the exception. `checkout-guest-email.spec.ts` and `checkout-delivery-refresh.spec.ts`
-drive the real checkout iframe, so they need a store pointed at a Qliro test merchant and are
-skipped unless `QLIRO_CHECKOUT_E2E=1`. They seed nothing, so `MAGENTO_SKIP_SEED=1` lets them run
-against a store the seeder cannot place an order in, such as a copy of a merchant's own. The
-payment authorisation and capture, refund and cancel against Qliro are still out of scope.
+A few tests are the exception. `checkout-guest-email.spec.ts`, `checkout-delivery-refresh.spec.ts`,
+`checkout-iframe-unlock.spec.ts` and `checkout-corrected-guest-email.spec.ts` drive the real
+checkout iframe, so they need a store pointed at a Qliro test merchant and are skipped unless
+`QLIRO_CHECKOUT_E2E=1`. They seed nothing, so `MAGENTO_SKIP_SEED=1` lets them run against
+a store the seeder cannot place an order in, such as a copy of a merchant's own. The payment
+authorisation and capture, refund and cancel against Qliro are still out of scope, except that
+`checkout-corrected-guest-email.spec.ts` pays with Trustly's mock bank and reads the confirmation
+from MailCatcher (`QLIRO_E2E_MAIL_URL`, default `http://localhost:1090`).
 
 `saved-card-removal.spec.ts` needs a Qliro test merchant too and is skipped the same way: it
 registers a card through Qliro's card form with the sandbox test card, puts it on a subscription

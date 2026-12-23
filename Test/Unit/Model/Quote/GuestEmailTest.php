@@ -9,14 +9,14 @@ namespace Qliro\QliroOne\Test\Unit\Model\Quote;
 
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\Quote\Address;
+use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Validator\EmailAddress;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Qliro\QliroOne\Model\Quote\GuestEmail;
 
 /**
- * The email a guest typed before the payment step reaches the Qliro order, nothing the quote
- * already holds is replaced by what the browser sent, and no address is touched.
+ * The email a guest typed last reaches the Qliro order, and no address is touched.
  *
  * @see \Qliro\QliroOne\Model\Quote\GuestEmail
  */
@@ -26,7 +26,9 @@ class GuestEmailTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->guestEmail = new GuestEmail(new EmailAddress());
+        $encryptor = $this->createMock(EncryptorInterface::class);
+        $encryptor->method('hash')->willReturnCallback(fn ($data) => 'keyed:' . $data);
+        $this->guestEmail = new GuestEmail(new EmailAddress(), $encryptor);
     }
 
     /**
@@ -66,22 +68,30 @@ class GuestEmailTest extends TestCase
         self::assertNull($quote->getData(GuestEmail::QUOTE_KEY));
     }
 
-    public function testAnEmailAlreadyOnTheQuoteWins(): void
+    /**
+     * The address holds what set-payment-information saved before the guest corrected it
+     */
+    public function testTheTypedEmailIsKeptOverOneOnTheAddresses(): void
     {
-        $billing = $this->address('stored@example.com');
+        $billing = $this->address('typo@example.com');
         $billing->expects(self::never())->method('setEmail');
+        $shipping = $this->address('typo@example.com');
+        $shipping->expects(self::never())->method('setEmail');
+        $quote = $this->quote(null, $shipping, $billing);
 
-        self::assertFalse($this->guestEmail->apply($this->quote(null, $this->address(null), $billing), 'buyer@example.com'));
+        self::assertTrue($this->guestEmail->apply($quote, 'buyer@example.com'));
+        self::assertSame('buyer@example.com', $quote->getData(GuestEmail::QUOTE_KEY));
     }
 
-    public function testAnEmailOnTheShippingAddressWins(): void
+    public function testTheHashIsKeyedIgnoresTheCaseAndIsNullWithoutAnEmail(): void
     {
-        $billing = $this->address(null);
-        $billing->expects(self::never())->method('setEmail');
+        $quote = $this->quote(null, $this->address(null), $this->address(null));
+        self::assertNull($this->guestEmail->hash(GuestEmail::read($quote)));
+        self::assertNull($this->guestEmail->hash(' '));
 
-        self::assertFalse(
-            $this->guestEmail->apply($this->quote(null, $this->address('stored@example.com'), $billing), 'buyer@example.com')
-        );
+        $this->guestEmail->apply($quote, 'Köpare@Example.com');
+
+        self::assertSame('keyed:köpare@example.com', $this->guestEmail->hash(GuestEmail::read($quote)));
     }
 
     /**

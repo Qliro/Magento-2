@@ -23,7 +23,8 @@
     },
     "qliroone_link": {
         "column": {
-            "ingrid_shipping_amount": true
+            "ingrid_shipping_amount": true,
+            "guest_email_hash": true
         }
     },
     "qliroone_pending_shipping_update": {
