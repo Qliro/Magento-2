@@ -40,6 +40,15 @@ use Qliro\QliroOne\Service\General\LinkService;
  */
 class QuoteOpenSaveTest extends TestCase
 {
+    private const COMPLETE_ADDRESS = [
+        'firstname' => 'Test',
+        'lastname' => 'Person',
+        'street' => 'Testgatan 1',
+        'city' => 'Stockholm',
+        'postcode' => '11122',
+        'telephone' => '0700000000',
+    ];
+
     private Address&MockObject $billing;
     private Address&MockObject $shipping;
     private Quote&MockObject $quote;
@@ -107,30 +116,34 @@ class QuoteOpenSaveTest extends TestCase
         self::assertNull($this->shipping->getShouldIgnoreValidation());
     }
 
-    public function testAMissingLastNameIsEnough(): void
-    {
-        $this->shipping->addData(['firstname' => 'Test', 'lastname' => ' ']);
-        $this->billing->addData(['firstname' => 'Test', 'lastname' => 'Person']);
-
-        $this->management->recalculateAndSaveOpenQuote();
-
-        self::assertSame(['billing' => null, 'shipping' => true], $this->seenBySave);
-    }
-
-    public function testAnAddressWithANameIsCheckedAsUsual(): void
+    /**
+     * @dataProvider missingFields
+     */
+    public function testAnOpenCheckoutSavesAnAddressWithAMissingField(string $field): void
     {
         foreach ([$this->billing, $this->shipping] as $address) {
-            $address->addData(['firstname' => 'Test', 'lastname' => 'Person']);
+            $address->addData(array_diff_key(self::COMPLETE_ADDRESS, [$field => true]));
         }
 
         $this->management->recalculateAndSaveOpenQuote();
 
-        self::assertSame(['billing' => null, 'shipping' => null], $this->seenBySave);
+        self::assertSame(['billing' => true, 'shipping' => true], $this->seenBySave);
+        self::assertNull($this->billing->getShouldIgnoreValidation());
+        self::assertNull($this->shipping->getShouldIgnoreValidation());
+    }
+
+    public static function missingFields(): array
+    {
+        $fields = array_keys(self::COMPLETE_ADDRESS);
+
+        return array_combine($fields, array_map(fn ($field) => [$field], $fields));
     }
 
     /** Placing the order saves through the plain method and keeps Magento's full check */
     public function testThePlainSaveKeepsTheCheck(): void
     {
+        $this->shipping->addData(array_diff_key(self::COMPLETE_ADDRESS, ['telephone' => true]));
+
         $this->management->recalculateAndSaveQuote();
 
         self::assertSame(['billing' => null, 'shipping' => null], $this->seenBySave);
@@ -165,9 +178,6 @@ class QuoteOpenSaveTest extends TestCase
     {
         $assigned = $this->address();
         $assigned->addData(['company' => 'Test Company AS', 'city' => 'Oslo']);
-        foreach ([$this->billing, $this->shipping] as $address) {
-            $address->addData(['firstname' => 'Test', 'lastname' => 'Person']);
-        }
 
         $shipping = $this->createMock(ShippingInterface::class);
         $shipping->method('getAddress')->willReturn($assigned);

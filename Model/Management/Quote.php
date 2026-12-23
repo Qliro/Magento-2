@@ -46,7 +46,7 @@ class Quote extends AbstractManagement
     /**
      * Set while recalculateAndSaveOpenQuote() runs
      */
-    private bool $namesMayBeMissing = false;
+    private bool $addressMayBeIncomplete = false;
 
     /**
      * @var \Qliro\QliroOne\Model\Config
@@ -191,18 +191,18 @@ class Quote extends AbstractManagement
     /**
      * Recalculate and save the quote of a checkout that is still open
      *
-     * Qliro may not have the buyer's name yet, so a nameless address is not refused here.
+     * The buyer is still filling in the address, so one with missing fields is not refused here.
      *
      * @throws \Exception
      */
     public function recalculateAndSaveOpenQuote(): void
     {
-        $this->namesMayBeMissing = true;
+        $this->addressMayBeIncomplete = true;
 
         try {
             $this->recalculateAndSaveQuote();
         } finally {
-            $this->namesMayBeMissing = false;
+            $this->addressMayBeIncomplete = false;
         }
     }
 
@@ -214,8 +214,8 @@ class Quote extends AbstractManagement
     public function recalculateAndSaveQuote()
     {
         // Read once, so a save nested in an observer does not inherit it
-        $namesMayBeMissing = $this->namesMayBeMissing;
-        $this->namesMayBeMissing = false;
+        $addressMayBeIncomplete = $this->addressMayBeIncomplete;
+        $this->addressMayBeIncomplete = false;
 
         $data['method'] = QliroOne::PAYMENT_METHOD_CHECKOUT_CODE;
 
@@ -278,7 +278,7 @@ class Quote extends AbstractManagement
 
         $shippingAddress->save();
 
-        $skipped = $namesMayBeMissing ? $this->skipTheNameCheck($quote) : [];
+        $skipped = $addressMayBeIncomplete ? $this->skipTheAddressCheck($quote) : [];
 
         // Options left by an earlier save would make Magento rebuild a bundle at catalog prices
         foreach ($quote->getAllItems() as $item) {
@@ -295,13 +295,13 @@ class Quote extends AbstractManagement
     }
 
     /**
-     * Since 2.4.9 the save validates a changed shipping address, and a company's address reaches
-     * Qliro before its contact name. Placing the order still checks it in full.
+     * Since 2.4.9 the save validates a changed shipping address, and Qliro can have an address
+     * before its name or mobile number. Placing the order still checks it in full.
      *
      * @param \Magento\Quote\Model\Quote $quote
      * @return QuoteAddress[] The addresses the check was switched off on
      */
-    private function skipTheNameCheck($quote): array
+    private function skipTheAddressCheck($quote): array
     {
         $addresses = [$quote->getBillingAddress(), $quote->getShippingAddress()];
 
@@ -319,10 +319,8 @@ class Quote extends AbstractManagement
                 continue;
             }
 
-            if (trim((string)$address->getFirstname()) === '' || trim((string)$address->getLastname()) === '') {
-                $address->setShouldIgnoreValidation(true);
-                $skipped[] = $address;
-            }
+            $address->setShouldIgnoreValidation(true);
+            $skipped[] = $address;
         }
 
         return $skipped;

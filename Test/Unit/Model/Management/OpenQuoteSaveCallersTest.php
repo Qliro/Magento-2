@@ -11,8 +11,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Only placing an order saves the quote with Magento's full address check. Every save while the
- * checkout is open goes through recalculateAndSaveOpenQuote(), or a company without a contact
- * name is refused on Magento 2.4.9.
+ * checkout is open goes through recalculateAndSaveOpenQuote(), or an address the buyer has not
+ * finished is refused on Magento 2.4.9.
  *
  * @see \Qliro\QliroOne\Model\Management\Quote::recalculateAndSaveOpenQuote
  */
