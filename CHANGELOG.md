@@ -1,5 +1,11 @@
 # Change Log
 
+## [1.9.7] - 2026-12-23
+
+### Fixed
+
+- On Magento 2.4.9 the checkout started over when the Qliro order had the buyer's name but no mobile number yet: Magento refused to save the cart without a phone number. While the checkout is open the cart is now saved whichever address field is missing, not only the name. Validating and placing the order still check the address in full
+
 ## [1.9.4] - 2026-12-02
 
 ### Fixed
