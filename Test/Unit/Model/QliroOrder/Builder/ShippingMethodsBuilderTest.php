@@ -61,6 +61,10 @@ class ShippingMethodsBuilderTest extends TestCase
 
         $this->quote = $this->createMock(Quote::class);
         $this->quote->method('getShippingAddress')->willReturn($this->shippingAddress);
+        $this->quote->method('collectTotals')->willReturnCallback(function () {
+            $this->shippingAddress->collectShippingRates();
+            return $this->quote;
+        });
         $this->quote->method('getStore')->willReturn($this->createMock(Store::class));
         $this->quote->method('getIsVirtual')->willReturn(false);
 

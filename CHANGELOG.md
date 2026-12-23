@@ -1,5 +1,13 @@
 # Change Log
 
+## [1.9.9] - 2026-12-23
+
+### Fixed
+
+- With shipping prices that include VAT, the delivery options sent to Qliro carried the same price with and without VAT: the rates were collected again after the totals and overwrote the price without VAT. They are now collected once, inside the totals
+- A free delivery from nShift (Unifaun) or Ingrid was charged at the carrier's fallback price, which can be 999999999, and a first price of zero was not stored. Zero is now a price; the fallback is used only when no price is known. A new link starts with no nShift price instead of 0, so the fallback still covers a checkout Qliro has not reported a price for
+- The checkout could be blocked by Magento's Content Security Policy, enforced on the checkout page since 2.4.7: the whitelist now covers Qliro's hosts for scripts, frames, requests, images, styles and fonts, and the PaymentIQ hosts for requests
+
 ## [1.9.8] - 2026-12-23
 
 ### Fixed

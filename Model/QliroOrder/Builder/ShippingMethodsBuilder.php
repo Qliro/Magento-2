@@ -145,11 +145,9 @@ class ShippingMethodsBuilder
         // rates collected against the placeholder are put back with it, because the restore is
         // now written to the database and a delivery price of the store's own must not be.
         try {
+            $this->quote->getShippingAddress()->setCollectShippingRates(true);
             $this->quote->setTotalsCollectedFlag(false);
             $this->quote->collectTotals();
-            $this->quote->getShippingAddress()
-                ->setCollectShippingRates(true)
-                ->collectShippingRates();
 
             $collectedShippingMethods = [];
 

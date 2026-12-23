@@ -104,7 +104,7 @@ class Ingrid extends \Magento\Shipping\Model\Carrier\AbstractCarrier implements
         $quoteId = $this->quoteId;
         try {
             $link = $this->linkRepository->getByQuoteId($quoteId);
-            if ($link->getIngridShippingAmount()) {
+            if ($link->getIngridShippingAmount() !== null) {
                 $shippingPrice = $link->getIngridShippingAmount();
             } else {
                 $configPrice = $this->getConfigData('price');
