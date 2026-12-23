@@ -1,10 +1,16 @@
 # Change Log
 
-## [1.9.5] - 2026-12-09
+## [1.9.8] - 2026-12-23
 
 ### Fixed
 
 - In the embedded iframe mode, a guest who opened Qliro, went back and corrected the email got the order and its confirmation on the old one: Qliro keeps the email its order was created with. The widget is now fetched again when the guest email changes, and a Qliro order still in process that was created with another email is replaced. The link keeps only a keyed hash of that email (new `guest_email_hash` column). An email Qliro reports back no longer overwrites the one typed in the checkout, it only fills an empty one
+
+## [1.9.7] - 2026-12-23
+
+### Fixed
+
+- On Magento 2.4.9 the checkout started over when the Qliro order had the buyer's name but no mobile number yet: Magento refused to save the cart without a phone number. While the checkout is open the cart is now saved whichever address field is missing, not only the name. Validating and placing the order still check the address in full
 
 ## [1.9.4] - 2026-12-02
 
