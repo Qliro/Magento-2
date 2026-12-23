@@ -7,11 +7,13 @@ declare(strict_types=1);
 
 namespace Qliro\QliroOne\Model\Management;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
 use Qliro\QliroOne\Api\Client\MerchantInterface;
 use Qliro\QliroOne\Api\Client\OrderManagementInterface;
+use Qliro\QliroOne\Api\Data\CheckoutStatusInterface;
 use Qliro\QliroOne\Api\Data\ValidateOrderNotificationInterface;
 use Qliro\QliroOne\Api\Data\ValidateOrderResponseInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
@@ -27,6 +29,7 @@ use Qliro\QliroOne\Model\QliroOrder\Builder\UpdateRequestBuilder;
 use Qliro\QliroOne\Model\QliroOrder\Builder\ValidateOrderBuilder;
 use Qliro\QliroOne\Model\QliroOrder\Converter\QuoteFromOrderConverter;
 use Qliro\QliroOne\Model\QliroOrder\Converter\QuoteFromValidateConverter;
+use Qliro\QliroOne\Model\Quote\GuestEmail;
 use Qliro\QliroOne\Model\ResourceModel\Lock;
 use Qliro\QliroOne\Model\Exception\TerminalException;
 use Qliro\QliroOne\Api\Data\OrderManagementStatusInterfaceFactory;
@@ -38,6 +41,15 @@ use Qliro\QliroOne\Api\Data\OrderManagementStatusInterface;
  */
 class QliroOrder extends AbstractManagement
 {
+    private const LOCK_ATTEMPTS = 10;
+    private const LOCK_RETRY_MICROSECONDS = 500000;
+    private const MAX_EMAIL_REPLACEMENTS = 2;
+
+    /**
+     * Replacements for a changed guest email in the get() calls now running.
+     */
+    private int $emailReplacements = 0;
+
     /**
      * @var \Qliro\QliroOne\Model\Config
      */
@@ -123,6 +135,11 @@ class QliroOrder extends AbstractManagement
     private $quoteCurrency;
 
     /**
+     * @var GuestEmail
+     */
+    private $guestEmail;
+
+    /**
      * Inject dependencies
      * @param Config $qliroConfig
      * @param MerchantInterface $merchantApi
@@ -141,6 +158,7 @@ class QliroOrder extends AbstractManagement
      * @param OrderManagementStatusRepositoryInterface $orderManagementStatusRepository
      * @param Quote $quoteManagement
      * @param QuoteCurrency|null $quoteCurrency
+     * @param GuestEmail|null $guestEmail
      */
     public function __construct(
         Config $qliroConfig,
@@ -159,7 +177,8 @@ class QliroOrder extends AbstractManagement
         OrderManagementStatusInterfaceFactory $orderManagementStatusInterfaceFactory,
         OrderManagementStatusRepositoryInterface $orderManagementStatusRepository,
         Quote $quoteManagement,
-        ?QuoteCurrency $quoteCurrency = null
+        ?QuoteCurrency $quoteCurrency = null,
+        ?GuestEmail $guestEmail = null
     ) {
         $this->qliroConfig = $qliroConfig;
         $this->merchantApi = $merchantApi;
@@ -178,6 +197,8 @@ class QliroOrder extends AbstractManagement
         $this->orderManagementStatusRepository = $orderManagementStatusRepository;
         $this->quoteManagement = $quoteManagement;
         $this->quoteCurrency = $quoteCurrency;
+        // An optional constructor argument is never auto wired
+        $this->guestEmail = $guestEmail ?? ObjectManager::getInstance()->get(GuestEmail::class);
     }
 
     /**
@@ -235,6 +256,82 @@ class QliroOrder extends AbstractManagement
                 $link = $this->quoteManagement->setQuote($this->getQuote())->getLinkFromQuote();
                 $qliroOrderId = $this->requireQliroOrderId($link);
                 $qliroOrder = $this->merchantApi->getOrder((int)$qliroOrderId);
+            }
+
+            /*
+             * Qliro locks the buyer to the email it was created with, and the order is placed from
+             * that copy, so an email the guest corrected needs a new one. Waits for the lock, which
+             * another snippet fetch or a placement can hold, and reads the link and the order again
+             * under it, so an order paid meanwhile is left alone.
+             */
+            // Checked again after a replacement: a request without the email can create the next order
+            if (empty($link->getOrderId())
+                && $qliroOrder->getCustomerCheckoutStatus() === CheckoutStatusInterface::STATUS_IN_PROCESS
+                && $this->hasOtherGuestEmail($link)
+            ) {
+                // Rather no widget than one paying on the email the guest corrected
+                if ($this->emailReplacements >= self::MAX_EMAIL_REPLACEMENTS) {
+                    throw new \RuntimeException('The Qliro order kept its old email after being replaced.');
+                }
+
+                if (!$this->waitForLock((string)$qliroOrderId)) {
+                    throw new \RuntimeException('The Qliro order is busy, the corrected email could not be applied.');
+                }
+
+                $paying = false;
+
+                try {
+                    $link = $this->linkRepository->get($link->getId(), false);
+
+                    if ($link->getOrderId()) {
+                        throw new AlreadyPlacedException('Order has already been placed.');
+                    }
+
+                    // Another tab may have started paying it since the snippet request looked
+                    $paying = $link->getIsLocked() || $link->getValidatedAt() !== null;
+                    $statusNow = $this->merchantApi->getOrder((int)$qliroOrderId)->getCustomerCheckoutStatus();
+                    $stillInProcess = $statusNow === CheckoutStatusInterface::STATUS_IN_PROCESS;
+
+                    // Another fetch may have replaced it already, then its order is the one to show
+                    $replaced = !$paying && $link->getIsActive() && $stillInProcess;
+
+                    if ($replaced) {
+                        $link->setIsActive(false);
+                        $link->setMessage('Guest email changed. Create new order');
+                        $this->linkRepository->save($link);
+                        $this->logManager->debug(
+                            'The guest changed the email. New order creation triggered.',
+                            [
+                                'extra' => [
+                                    'link_id' => $link->getId(),
+                                    'quote_id' => $link->getQuoteId(),
+                                    'qliro_order_id' => $qliroOrderId,
+                                ],
+                            ]
+                        );
+                        // Created under the lock, so a fetch that waited for it finds this one
+                        $this->quoteManagement->setQuote($this->getQuote())->getLinkFromQuote();
+                    }
+                } finally {
+                    $this->lock->unlock($qliroOrderId);
+                }
+
+                // An order being paid stays, the rest of the fetch serves it as usual
+                if ($paying) {
+                    // So the snippet answer says the email was not applied
+                    $this->getQuote()->unsetData(GuestEmail::QUOTE_KEY);
+                } else {
+                    $this->emailReplacements++;
+
+                    try {
+                        // A refused order kept here still gets the usual new one
+                        return $this->get(
+                            $allowRecreate && !$replaced && $statusNow === CheckoutStatusInterface::STATUS_REFUSED
+                        );
+                    } finally {
+                        $this->emailReplacements--;
+                    }
+                }
             }
 
             if ($this->lock->lock($qliroOrderId)) {
@@ -369,6 +466,45 @@ class QliroOrder extends AbstractManagement
         }
 
         return $qliroOrderId;
+    }
+
+    /**
+     * Whether the guest typed an email other than the one the Qliro order was created with
+     *
+     * Compared with what the module sent rather than with what Qliro returns: Qliro has no
+     * customer before the widget identified the buyer, and a buyer can change it in the widget.
+     *
+     * @param \Qliro\QliroOne\Api\Data\LinkInterface $link
+     * @return bool
+     */
+    private function hasOtherGuestEmail($link): bool
+    {
+        $guestEmailHash = $this->guestEmail->hash(GuestEmail::read($this->getQuote()));
+        $createdWith = $link->getGuestEmailHash();
+
+        if ($guestEmailHash === null) {
+            return false;
+        }
+
+        // After a replacement, an order another request created without the email is not the new one
+        return $createdWith === null ? $this->emailReplacements > 0 : $guestEmailHash !== $createdWith;
+    }
+
+    /**
+     * @param string $qliroOrderId
+     * @return bool whether the lock was taken within a few seconds
+     */
+    private function waitForLock(string $qliroOrderId): bool
+    {
+        for ($attempt = 1; !$this->lock->lock($qliroOrderId); $attempt++) {
+            if ($attempt >= self::LOCK_ATTEMPTS) {
+                return false;
+            }
+
+            usleep(self::LOCK_RETRY_MICROSECONDS);
+        }
+
+        return true;
     }
 
     /**

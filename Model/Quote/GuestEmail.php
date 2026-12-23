@@ -7,13 +7,15 @@ declare(strict_types=1);
 
 namespace Qliro\QliroOne\Model\Quote;
 
+use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Validator\EmailAddress;
 use Magento\Quote\Model\Quote;
 
 /**
  * Put the email a guest typed in the native checkout on the quote a new Qliro order is built from.
  *
- * Core stores it only with set-payment-information, sent alongside the snippet fetch (PLIN-419).
+ * Core stores it only with set-payment-information, sent alongside the snippet fetch,
+ * and never again when the guest goes back and corrects it, so the one the browser sends wins.
  * Kept on the quote object only, under a key no table has a column for: touching an address would
  * have the snippet's quote save write its stale copy over the one set-payment-information saved.
  */
@@ -23,10 +25,35 @@ class GuestEmail
 
     /**
      * @param EmailAddress $emailValidator the one core validates a quote address email with
+     * @param EncryptorInterface $encryptor
      */
     public function __construct(
-        private readonly EmailAddress $emailValidator
+        private readonly EmailAddress $emailValidator,
+        private readonly EncryptorInterface $encryptor
     ) {
+    }
+
+    /**
+     * @param Quote $quote
+     * @return string|null the email apply() kept on the quote
+     */
+    public static function read(Quote $quote): ?string
+    {
+        $email = $quote->getData(self::QUOTE_KEY);
+
+        return is_string($email) && $email !== '' ? $email : null;
+    }
+
+    /**
+     * @param string|null $email
+     * @return string|null what the link keeps of an email: keyed, so a list of addresses cannot be
+     *                     matched against it
+     */
+    public function hash(?string $email): ?string
+    {
+        $email = trim((string)$email);
+
+        return $email === '' ? null : $this->encryptor->hash(mb_strtolower($email));
     }
 
     /**
@@ -39,19 +66,6 @@ class GuestEmail
         $email = trim($email);
 
         if ($email === '' || $quote->getCustomerId() || !$this->emailValidator->isValid($email)) {
-            return false;
-        }
-
-        // An email the quote already holds is what core stored, and it wins
-        $shippingAddress = $quote->getShippingAddress();
-
-        if ($shippingAddress && $shippingAddress->getEmail()) {
-            return false;
-        }
-
-        $billingAddress = $quote->getBillingAddress();
-
-        if ($billingAddress && $billingAddress->getEmail()) {
             return false;
         }
 

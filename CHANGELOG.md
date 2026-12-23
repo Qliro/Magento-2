@@ -7,6 +7,12 @@
 - With shipping prices that include VAT, the delivery options sent to Qliro carried the same price with and without VAT: the rates were collected again after the totals and overwrote the price without VAT. They are now collected once, inside the totals
 - A free delivery from nShift (Unifaun) or Ingrid was charged at the carrier's fallback price, which can be 999999999, and a first price of zero was not stored. Zero is now a price; the fallback is used only when no price is known. A new link starts with no nShift price instead of 0, so the fallback still covers a checkout Qliro has not reported a price for
 
+## [1.9.8] - 2026-12-23
+
+### Fixed
+
+- In the embedded iframe mode, a guest who opened Qliro, went back and corrected the email got the order and its confirmation on the old one: Qliro keeps the email its order was created with. The widget is now fetched again when the guest email changes, and a Qliro order still in process that was created with another email is replaced. The link keeps only a keyed hash of that email (new `guest_email_hash` column). An email Qliro reports back no longer overwrites the one typed in the checkout, it only fills an empty one
+
 ## [1.9.7] - 2026-12-23
 
 ### Fixed

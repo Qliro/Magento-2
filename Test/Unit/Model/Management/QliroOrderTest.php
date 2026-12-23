@@ -7,7 +7,9 @@ declare(strict_types=1);
 
 namespace Qliro\QliroOne\Test\Unit\Model\Management;
 
+use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Validator\EmailAddress;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -16,6 +18,7 @@ use Qliro\QliroOne\Api\Client\MerchantInterface;
 use Qliro\QliroOne\Api\Client\OrderManagementInterface;
 use Qliro\QliroOne\Api\Data\LinkInterface;
 use Qliro\QliroOne\Api\Data\OrderManagementStatusInterfaceFactory;
+use Qliro\QliroOne\Api\Data\QliroOrderCustomerInterface;
 use Qliro\QliroOne\Api\Data\QliroOrderInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
 use Qliro\QliroOne\Api\OrderManagementStatusRepositoryInterface;
@@ -31,6 +34,7 @@ use Qliro\QliroOne\Model\QliroOrder\Builder\UpdateRequestBuilder;
 use Qliro\QliroOne\Model\QliroOrder\Builder\ValidateOrderBuilder;
 use Qliro\QliroOne\Model\QliroOrder\Converter\QuoteFromOrderConverter;
 use Qliro\QliroOne\Model\QliroOrder\Converter\QuoteFromValidateConverter;
+use Qliro\QliroOne\Model\Quote\GuestEmail;
 use Qliro\QliroOne\Model\ResourceModel\Lock;
 
 /**
@@ -66,6 +70,63 @@ class QliroOrderTest extends TestCase
      */
     private ?int $linkMagentoOrderId = null;
 
+    /**
+     * The email the Qliro order holds.
+     */
+    private ?string $qliroOrderEmail = 'buyer@example.com';
+
+    /**
+     * What the link keeps of the guest email the Qliro order was created with.
+     */
+    private ?string $createdWithEmail = 'buyer@example.com';
+
+    private string $qliroOrderStatus = 'InProcess';
+
+    /**
+     * The email the order created after a replacement holds, the typed one unless another request made it.
+     */
+    private string $replacementCreatedWith = 'fixed@example.com';
+
+    /**
+     * The emails successive replacements hold, when they differ.
+     */
+    private array $replacementsCreatedWith = [];
+
+    /**
+     * Whether the replacements come from requests that had no email, so the list can hold null.
+     */
+    private bool $replacementWithoutEmail = false;
+
+    /**
+     * The status Qliro answers once this request holds the lock, null when it has not changed.
+     */
+    private ?string $qliroOrderStatusUnderTheLock = null;
+
+    /**
+     * How many lock attempts fail before one succeeds.
+     */
+    private int $busyLockAttempts = 0;
+
+    /**
+     * The Magento order a placement put on the link while this request waited for the lock.
+     */
+    private ?int $linkMagentoOrderIdUnderTheLock = null;
+
+    private LinkInterface&MockObject $link;
+
+    /**
+     * Whether another tab locked or validated the link while this request waited for the lock.
+     */
+    private bool $linkPayingUnderTheLock = false;
+
+    /**
+     * When the replacement link was created and the lock released, in order.
+     *
+     * @var string[]
+     */
+    private array $calls = [];
+
+
     protected function setUp(): void
     {
         $this->quoteManagement = $this->createMock(QuoteManagement::class);
@@ -83,9 +144,30 @@ class QliroOrderTest extends TestCase
         $link->method('getOrderId')->willReturnCallback(function () {
             return $this->linkMagentoOrderId;
         });
+        $link->method('getIsActive')->willReturn(true);
+        $link->method('getIsLocked')->willReturnCallback(fn () => $this->linkPayingUnderTheLock);
+        // The link the mock keeps answering for is the replacement once the old one was deactivated
+        $link->method('setMessage')->willReturnCallback(function () use ($link) {
+            $this->createdWithEmail = $this->replacementWithoutEmail
+                ? array_shift($this->replacementsCreatedWith)
+                : (array_shift($this->replacementsCreatedWith) ?? $this->replacementCreatedWith);
+
+            return $link;
+        });
+        $link->method('getGuestEmailHash')->willReturnCallback(
+            fn () => $this->createdWithEmail === null ? null : 'keyed:' . $this->createdWithEmail
+        );
+        $this->link = $link;
 
         $this->linkRepository = $this->createMock(LinkRepositoryInterface::class);
         $this->linkRepository->method('getByQliroOrderId')->willReturn($link);
+        $this->linkRepository->method('get')->willReturnCallback(function () use ($link) {
+            // What a placement holding the lock left on the link
+            $this->linkMagentoOrderId = $this->linkMagentoOrderIdUnderTheLock ?? $this->linkMagentoOrderId;
+            $this->qliroOrderStatus = $this->qliroOrderStatusUnderTheLock ?? $this->qliroOrderStatus;
+
+            return $link;
+        });
         $this->linkRepository->method('getByQuoteId')->willReturnCallback(function () use ($link) {
             if ($this->linkLookupFails) {
                 throw new NoSuchEntityException(__('No such entity.'));
@@ -103,15 +185,31 @@ class QliroOrderTest extends TestCase
         $this->validateOrderBuilder->method('setValidationRequest')->willReturnSelf();
 
         $this->quoteManagement->method('setQuote')->willReturnSelf();
-        $this->quoteManagement->method('getLinkFromQuote')->willReturn($link);
+        $this->quoteManagement->method('getLinkFromQuote')->willReturnCallback(function () use ($link) {
+            $this->calls[] = 'link';
+
+            return $link;
+        });
 
         $qliroOrder = $this->createMock(QliroOrderInterface::class);
         $qliroOrder->method('isPlaced')->willReturn(false);
         $qliroOrder->method('isRefused')->willReturn(false);
+        $qliroOrder->method('getCustomerCheckoutStatus')->willReturnCallback(fn () => $this->qliroOrderStatus);
+        $qliroCustomer = $this->createMock(QliroOrderCustomerInterface::class);
+        $qliroCustomer->method('getEmail')->willReturnCallback(fn () => $this->qliroOrderEmail);
+        $qliroOrder->method('getCustomer')->willReturn($qliroCustomer);
         $this->merchantApi->method('getOrder')->willReturn($qliroOrder);
 
+        $encryptor = $this->createMock(EncryptorInterface::class);
+        $encryptor->method('hash')->willReturnCallback(fn ($data) => 'keyed:' . $data);
+
         $lock = $this->createMock(Lock::class);
-        $lock->method('lock')->willReturn(true);
+        $lock->method('lock')->willReturnCallback(fn () => $this->busyLockAttempts-- <= 0);
+        $lock->method('unlock')->willReturnCallback(function () {
+            $this->calls[] = 'unlock';
+
+            return true;
+        });
 
         $this->management = new QliroOrder(
             $this->createMock(Config::class),
@@ -130,7 +228,8 @@ class QliroOrderTest extends TestCase
             $this->createMock(OrderManagementStatusInterfaceFactory::class),
             $this->createMock(OrderManagementStatusRepositoryInterface::class),
             $this->quoteManagement,
-            $this->quoteCurrency
+            $this->quoteCurrency,
+            new GuestEmail(new EmailAddress(), $encryptor)
         );
         $this->management->setQuote($this->createMock(\Magento\Quote\Model\Quote::class));
     }
@@ -383,6 +482,211 @@ class QliroOrderTest extends TestCase
         $this->management->get();
 
         self::assertSame(['recalculate', 'update'], $calls);
+    }
+
+    /**
+     * Qliro locks the buyer to the email the order was created with, and the order is placed from it
+     */
+    public function testAGuestEmailOtherThanTheOneTheOrderWasCreatedWithReplacesIt(): void
+    {
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::once())->method('setIsActive')->with(false);
+        $this->linkRepository->expects(self::once())->method('save')->with($this->link);
+
+        $this->management->get();
+
+        // Made under the lock, so a fetch that waited for it finds this one instead of making another
+        self::assertSame(['link', 'link', 'unlock', 'link'], array_slice($this->calls, 0, 4));
+    }
+
+    /**
+     * Another tab started paying the order after this request looked at the link
+     */
+    public function testAnOrderTheBuyerStartedPayingIsNotReplaced(): void
+    {
+        $this->linkPayingUnderTheLock = true;
+        $quote = $this->quoteWithGuestEmail('fixed@example.com');
+        $this->management->setQuote($quote);
+
+        $this->link->expects(self::never())->method('setIsActive');
+        // So the snippet answer tells the page the email was not applied
+        $quote->expects(self::once())->method('unsetData')->with(GuestEmail::QUOTE_KEY);
+        $this->quoteFromOrderConverter->expects(self::once())->method('convert');
+
+        $this->management->get();
+    }
+
+    public function testTheSameGuestEmailInAnotherCaseKeepsTheQliroOrder(): void
+    {
+        $this->management->setQuote($this->quoteWithGuestEmail('Buyer@Example.com'));
+
+        $this->link->expects(self::never())->method('setIsActive');
+        $this->quoteManagement->expects(self::once())->method('getLinkFromQuote');
+
+        $this->management->get();
+    }
+
+    /**
+     * Callbacks and the placement read the order without a guest email, and must never replace it
+     */
+    public function testWithoutAGuestEmailTheQliroOrderIsKept(): void
+    {
+        $this->createdWithEmail = 'other@example.com';
+
+        $this->link->expects(self::never())->method('setIsActive');
+
+        $this->management->get();
+    }
+
+    /**
+     * An order created without one, before this release or by Qliro's own email form
+     */
+    public function testAnOrderCreatedWithoutAGuestEmailIsKept(): void
+    {
+        $this->createdWithEmail = null;
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::never())->method('setIsActive');
+
+        $this->management->get();
+    }
+
+    /**
+     * Qliro has no customer before the widget identified the buyer, and a buyer can change it there
+     */
+    public function testWhatQliroReturnsAsTheEmailIsNotWhatDecides(): void
+    {
+        $this->qliroOrderEmail = 'changed-in-the-widget@example.com';
+        $this->management->setQuote($this->quoteWithGuestEmail('buyer@example.com'));
+
+        $this->link->expects(self::never())->method('setIsActive');
+
+        $this->management->get();
+    }
+
+    /**
+     * A buyer who has paid or is on hold keeps the order the payment belongs to
+     */
+    public function testAnOrderPastInProcessIsKept(): void
+    {
+        $this->qliroOrderStatus = 'OnHold';
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::never())->method('setIsActive');
+
+        $this->management->get();
+    }
+
+    /**
+     * A quote update holding the lock must not leave the snippet on the old order
+     */
+    public function testTheReplacementWaitsForAQuoteUpdateHoldingTheLock(): void
+    {
+        $this->busyLockAttempts = 1;
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::once())->method('setIsActive')->with(false);
+
+        $this->management->get();
+    }
+
+    /**
+     * A placement that held the lock leaves a paid order, never to be replaced
+     */
+    public function testAnOrderPlacedWhileWaitingForTheLockIsNotReplaced(): void
+    {
+        $this->busyLockAttempts = 1;
+        $this->linkMagentoOrderIdUnderTheLock = 77;
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::never())->method('setIsActive');
+        $this->expectException(\Qliro\QliroOne\Model\Exception\AlreadyPlacedException::class);
+
+        $this->management->get();
+    }
+
+    /**
+     * A payment that reached Qliro while this request waited keeps its order
+     */
+    public function testAnOrderPaidWhileWaitingForTheLockIsNotReplaced(): void
+    {
+        $this->qliroOrderStatusUnderTheLock = 'OnHold';
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::never())->method('setIsActive');
+
+        $this->management->get();
+    }
+
+    /**
+     * A request without the email can create the next order from the stale address email meanwhile
+     */
+    public function testAReplacementMadeWithTheOldEmailIsReplacedAgain(): void
+    {
+        $this->replacementsCreatedWith = ['buyer@example.com', 'fixed@example.com'];
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::exactly(2))->method('setIsActive')->with(false);
+        $this->quoteFromOrderConverter->expects(self::once())->method('convert');
+
+        $this->management->get();
+    }
+
+    /**
+     * A request without the email can also create the next order with none at all
+     */
+    public function testAReplacementMadeWithoutAnEmailIsReplacedAgain(): void
+    {
+        $this->replacementWithoutEmail = true;
+        $this->replacementsCreatedWith = [null, 'fixed@example.com'];
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::exactly(2))->method('setIsActive')->with(false);
+        $this->quoteFromOrderConverter->expects(self::once())->method('convert');
+
+        $this->management->get();
+    }
+
+    /**
+     * A replacement holding the typed email is served as it is
+     */
+    public function testAReplacementHoldingTheTypedEmailIsKept(): void
+    {
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::once())->method('setIsActive');
+        $this->quoteFromOrderConverter->expects(self::once())->method('convert');
+
+        $this->management->get();
+    }
+
+    /**
+     * Replacements that keep coming back with the old email end in an error, not in a loop or a
+     * widget paying on the old email
+     */
+    public function testReplacementsThatKeepTheOldEmailStopWithAnError(): void
+    {
+        $this->replacementCreatedWith = 'buyer@example.com';
+        $this->management->setQuote($this->quoteWithGuestEmail('fixed@example.com'));
+
+        $this->link->expects(self::exactly(2))->method('setIsActive');
+        $this->quoteFromOrderConverter->expects(self::never())->method('convert');
+        $this->expectException(\Qliro\QliroOne\Model\Exception\TerminalException::class);
+
+        $this->management->get();
+    }
+
+    /**
+     * @param string $email
+     * @return \Magento\Quote\Model\Quote&MockObject
+     */
+    private function quoteWithGuestEmail(string $email)
+    {
+        $quote = $this->createMock(\Magento\Quote\Model\Quote::class);
+        $quote->method('getData')->willReturnCallback(fn ($key = '') => $key === GuestEmail::QUOTE_KEY ? $email : null);
+
+        return $quote;
     }
 
     /**

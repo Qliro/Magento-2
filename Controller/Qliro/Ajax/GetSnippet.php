@@ -157,7 +157,8 @@ class GetSnippet implements HttpPostActionInterface
         }
 
         return $this->dataHelper->sendPreparedPayload(
-            ['snippet' => $snippet],
+            // False when a payment under way kept the order on the email it was created with
+            ['snippet' => $snippet, 'emailApplied' => GuestEmail::read($quote) !== null],
             200,
             null,
             'AJAX:GET_SNIPPET'
