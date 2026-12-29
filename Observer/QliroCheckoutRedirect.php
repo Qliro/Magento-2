@@ -8,6 +8,9 @@ declare(strict_types=1);
 namespace Qliro\QliroOne\Observer;
 
 use Magento\Checkout\Model\Session;
+use Magento\Framework\App\ActionFlag;
+use Magento\Framework\App\ActionInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\DataObject;
 use Magento\Framework\Event\Manager as EventManager;
 use Magento\Framework\Event\Observer;
@@ -43,6 +46,8 @@ class QliroCheckoutRedirect implements ObserverInterface
      */
     private $successSession;
 
+    private ActionFlag $actionFlag;
+
     /**
      * Inject dependencies
      *
@@ -50,19 +55,24 @@ class QliroCheckoutRedirect implements ObserverInterface
      * @param \Magento\Framework\Url $urlModel
      * @param \Magento\Checkout\Model\Session $session
      * @param \Qliro\QliroOne\Model\Config $qliroConfig
+     * @param SuccessSession $successSession
+     * @param ActionFlag|null $actionFlag
      */
     public function __construct(
         EventManager $manager,
         Url $urlModel,
         Session $session,
         Config $qliroConfig,
-        SuccessSession $successSession
+        SuccessSession $successSession,
+        ?ActionFlag $actionFlag = null
     ) {
         $this->url = $urlModel;
         $this->manager = $manager;
         $this->session = $session;
         $this->qliroConfig = $qliroConfig;
         $this->successSession = $successSession;
+        // Optional so a store constructing this class with the old signature keeps working
+        $this->actionFlag = $actionFlag ?? ObjectManager::getInstance()->get(ActionFlag::class);
     }
 
     /**
@@ -99,10 +109,9 @@ class QliroCheckoutRedirect implements ObserverInterface
 
 
         if ($mustEnable || (!$mustDisable&& !$qliroOverride && $this->qliroConfig->isActive())) {
-            $observer->getControllerAction()
-                ->getResponse()
-                ->setRedirect($state->getRedirectUrl())
-                ->sendResponse();
+            // Without the flag Magento renders its own checkout behind the redirect
+            $this->actionFlag->set('', ActionInterface::FLAG_NO_DISPATCH, '1');
+            $observer->getControllerAction()->getResponse()->setRedirect($state->getRedirectUrl());
         }
     }
 }
