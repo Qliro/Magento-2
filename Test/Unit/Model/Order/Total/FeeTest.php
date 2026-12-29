@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
 use Qliro\QliroOne\Api\Admin\CreditMemo\InvoiceFeeTotalValidatorInterface;
 use Qliro\QliroOne\Model\Order\FeeAmounts;
 use Qliro\QliroOne\Model\Order\Total\Creditmemo\Fee as CreditmemoFee;
+use Qliro\QliroOne\Model\Order\Total\Creditmemo\TaxBefore;
 use Qliro\QliroOne\Model\Order\Total\Invoice\Fee as InvoiceFee;
 use Qliro\QliroOne\Observer\AddFeeToOrder;
 
@@ -35,7 +36,7 @@ class FeeTest extends TestCase
         $order = $this->order([self::FEE]);
         $this->set($order, 125.0, 250.0, 25.0, 50.0);
 
-        (new AddFeeToOrder(new FeeAmounts()))->execute(new Observer(['order' => $order]));
+        (new AddFeeToOrder())->execute(new Observer(['order' => $order]));
 
         self::assertSame([175.0, 350.0, 35.0, 70.0], $this->totals($order));
         self::assertTrue((new FeeAmounts())->isBookedInFull($order));
@@ -46,7 +47,7 @@ class FeeTest extends TestCase
         $order = $this->order([]);
         $this->set($order, 125.0, 250.0, 25.0, 50.0);
 
-        (new AddFeeToOrder(new FeeAmounts()))->execute(new Observer(['order' => $order]));
+        (new AddFeeToOrder())->execute(new Observer(['order' => $order]));
 
         self::assertSame([125.0, 250.0, 25.0, 50.0], $this->totals($order));
         self::assertFalse((new FeeAmounts())->isBookedInFull($order));
@@ -128,9 +129,45 @@ class FeeTest extends TestCase
         self::assertSame([175.0, 350.0, 35.0, 70.0], $this->totals($memo));
     }
 
+    /** The FPT tax of one of two units, which Magento keeps off the items */
+    public function testTaxOfAnotherTotalIsNotTakenForTheFeeVat(): void
+    {
+        $memo = $this->memo($this->order([self::FEE], true), 12.5);
+        $this->set($memo, 0.0, 0.0, 25.0, 50.0);
+        (new TaxBefore())->collect($memo);
+        $this->set($memo, 187.5, 375.0, 37.5, 75.0);
+
+        $this->collectMemo($memo, false, 187.5);
+
+        self::assertSame([187.5, 375.0, 37.5, 75.0], $this->totals($memo));
+    }
+
+    /** Magento caps the tax of a memo at what is left on the invoice */
+    public function testLessTaxThanTheItemsHoldIsLeftAlone(): void
+    {
+        $memo = $this->memo($this->order([self::FEE], true), 25.0);
+        $this->set($memo, 115.0, 230.0, 15.0, 30.0);
+
+        $this->collectMemo($memo, false, 115.0);
+
+        self::assertSame([115.0, 230.0, 15.0, 30.0], $this->totals($memo));
+    }
+
+    /** Beside a tax row that holds the VAT, the rows add up only with the fee without it */
+    public function testTheFeeRowShowsThePriceTheOtherRowsLeave(): void
+    {
+        $booked = $this->order([self::FEE], true);
+        $amounts = new FeeAmounts();
+
+        self::assertSame(40.0, $amounts->shown(self::FEE, $booked, false));
+        self::assertSame(50.0, $amounts->shown(self::FEE, $booked, true));
+        self::assertSame(50.0, $amounts->shown(self::FEE, $this->order([self::FEE]), false));
+        self::assertSame(29.0, $amounts->shown(['PricePerItemIncVat' => 29], $booked, false));
+    }
+
     private function collectInvoice(Invoice $invoice): void
     {
-        (new InvoiceFee(new FeeAmounts()))->collect($invoice);
+        (new InvoiceFee())->collect($invoice);
     }
 
     private function collectMemo(Creditmemo $memo, bool $returnsTheFee, float $totalSeen): void
@@ -144,7 +181,7 @@ class FeeTest extends TestCase
                 return $returnsTheFee;
             });
 
-        (new CreditmemoFee($validator, new FeeAmounts()))->collect($memo);
+        (new CreditmemoFee($validator))->collect($memo);
     }
 
     private function order(array $fees, bool $isBookedInFull = false): Order&MockObject

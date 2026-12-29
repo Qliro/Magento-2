@@ -8,10 +8,13 @@ declare(strict_types=1);
 namespace Qliro\QliroOne\Test\Unit\Model\QliroOrder;
 
 use Magento\Framework\DataObject;
+use Magento\Sales\Model\Order;
+use Magento\Sales\Model\Order\Payment;
 use Magento\Tax\Model\Config as TaxConfig;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Qliro\QliroOne\Model\Logger\Manager as LogManager;
+use Qliro\QliroOne\Model\Order\FeeAmounts;
 use Qliro\QliroOne\Model\QliroOrder\DiscountAmountResolver;
 use Qliro\QliroOne\Model\QliroOrder\LineVatRate;
 
@@ -291,6 +294,28 @@ class DiscountAmountResolverTest extends TestCase
             [10.0, 10.0],
             $resolver->resolve(new DataObject(['discount_amount' => -10.0]), [25.0], 1)
         );
+    }
+
+    /** The tax of an order holds the VAT of the fee, 5.80 here, and the discount has no part in it */
+    public function testTheVatOfAFeeIsNotTakenOffTheDiscount(): void
+    {
+        $resolver = $this->buildResolver(priceIncludesTax: false, applyTaxAfterDiscount: true);
+        $payment = $this->createMock(Payment::class);
+        $payment->method('getAdditionalInformation')->willReturnCallback(fn ($key) => [
+            'qliroone_fees' => [['PricePerItemIncVat' => 29.0, 'PricePerItemExVat' => 23.2]],
+            FeeAmounts::BOOKED_IN_FULL => true,
+        ][$key] ?? null);
+        $order = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->onlyMethods(['getPayment'])->getMock();
+        $order->method('getPayment')->willReturn($payment);
+        $order->setData($this->buildTotals(
+            discount: -10.0,
+            compensation: 0.0,
+            subtotal: 100.0,
+            subtotalInclTax: 125.0,
+            taxAmount: 22.5 + 5.8
+        )->getData());
+
+        self::assertSame([12.5, 10.0], $resolver->resolve($order, [25.0], 1));
     }
 
     /**

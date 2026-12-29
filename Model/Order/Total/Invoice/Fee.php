@@ -17,17 +17,6 @@ use Qliro\QliroOne\Model\Order\FeeAmounts;
 class Fee extends AbstractTotal
 {
     /**
-     * @param FeeAmounts $feeAmounts
-     * @param array $data
-     */
-    public function __construct(
-        private readonly FeeAmounts $feeAmounts,
-        array $data = []
-    ) {
-        parent::__construct($data);
-    }
-
-    /**
      * Collect totals
      *
      * @param Invoice $invoice
@@ -41,9 +30,10 @@ class Fee extends AbstractTotal
             return $this;
         }
 
-        $fee = $this->feeAmounts->of($order);
+        $feeAmounts = new FeeAmounts();
+        $fee = $feeAmounts->of($order);
 
-        if (!$this->feeAmounts->isBookedInFull($order)) {
+        if (!$feeAmounts->isBookedInFull($order)) {
             if ($fee['amount'] > 0) {
                 $invoice->setGrandTotal($invoice->getGrandTotal() + $fee['amount']);
                 $invoice->setBaseGrandTotal($invoice->getBaseGrandTotal() + $fee['amount']);

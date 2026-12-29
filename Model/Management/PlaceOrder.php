@@ -352,15 +352,17 @@ class PlaceOrder extends AbstractManagement
                     throw $exception;
                 } catch (\Throwable $exception) {
                     // Throwable, so a PHP error does not leave the lock held for its full expiry
-                    $this->logManager->critical(
-                        $exception,
-                        [
-                            'extra' => [
-                                'quote_id' => $quoteId,
-                                'qliro_order_id' => $qliroOrderId,
-                            ],
-                        ]
-                    );
+                    if (!$this->isRefusal($exception)) {
+                        $this->logManager->critical(
+                            $exception,
+                            [
+                                'extra' => [
+                                    'quote_id' => $quoteId,
+                                    'qliro_order_id' => $qliroOrderId,
+                                ],
+                            ]
+                        );
+                    }
                     if ($holdsLock) {
                         $this->lock->unlock($qliroOrderId);
                     }
@@ -392,21 +394,40 @@ class PlaceOrder extends AbstractManagement
             );
             throw new TerminalException('Failed to link current session with Qliro One order', (int) $exception->getCode(), $exception);
         } catch (\Exception $exception) {
-            $this->logManager->critical(
-                $exception,
-                [
-                    'extra' => [
-                        'quote_id' => $quoteId,
-                        'order_id' => $orderId ?? null,
-                        'qliro_order_id' => $qliroOrderId ?? null,
-                    ],
-                ]
-            );
+            if (!$this->isRefusal($exception)) {
+                $this->logManager->critical(
+                    $exception,
+                    [
+                        'extra' => [
+                            'quote_id' => $quoteId,
+                            'order_id' => $orderId ?? null,
+                            'qliro_order_id' => $qliroOrderId ?? null,
+                        ],
+                    ]
+                );
+            }
 
             throw new TerminalException('Something went wrong during order placement polling', (int) $exception->getCode(), $exception);
         }
 
         return $order;
+    }
+
+    /**
+     * Whether Qliro refused the purchase, which execute() has logged already
+     *
+     * @param \Throwable $exception
+     * @return bool
+     */
+    private function isRefusal(\Throwable $exception): bool
+    {
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof OrderRefusedException) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

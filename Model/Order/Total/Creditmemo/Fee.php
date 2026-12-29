@@ -19,12 +19,10 @@ class Fee extends AbstractTotal
 {
     /**
      * @param InvoiceFeeTotalValidatorInterface $invoiceFeeTotalValidator
-     * @param FeeAmounts $feeAmounts
      * @param array $data
      */
     public function __construct(
         private readonly InvoiceFeeTotalValidatorInterface $invoiceFeeTotalValidator,
-        private readonly FeeAmounts $feeAmounts,
         array $data = []
     ) {
         parent::__construct($data);
@@ -39,13 +37,14 @@ class Fee extends AbstractTotal
     public function collect(Creditmemo $creditmemo)
     {
         $order = $creditmemo->getOrder();
-        $fee = $this->feeAmounts->of($order);
+        $feeAmounts = new FeeAmounts();
+        $fee = $feeAmounts->of($order);
 
         if ($fee['amount'] === 0.0) {
             return $this;
         }
 
-        $isBookedInFull = $this->feeAmounts->isBookedInFull($order);
+        $isBookedInFull = $feeAmounts->isBookedInFull($order);
 
         if ($isBookedInFull) {
             // The fee goes back whole or not at all, and the check below reads the total without it
@@ -83,14 +82,16 @@ class Fee extends AbstractTotal
      */
     private function takeOutTheFeeTax(Creditmemo $creditmemo, float $tax, float $baseTax): void
     {
-        $ownTax = (float)$creditmemo->getShippingTaxAmount();
+        $ownTax = (float)$creditmemo->getData(TaxBefore::KEY) + (float)$creditmemo->getShippingTaxAmount();
 
         foreach ($creditmemo->getAllItems() as $item) {
             $ownTax += (float)$item->getTaxAmount();
         }
 
+        $extra = (float)$creditmemo->getTaxAmount() - $ownTax;
+
         // More than half of it, the rest of the difference is rounding
-        if (abs((float)$creditmemo->getTaxAmount() - $ownTax) <= abs($tax) / 2) {
+        if (($tax < 0 ? -$extra : $extra) <= abs($tax) / 2) {
             return;
         }
 

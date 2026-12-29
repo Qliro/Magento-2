@@ -15,14 +15,6 @@ use Qliro\QliroOne\Model\Order\FeeAmounts;
 class AddFeeToOrder implements ObserverInterface
 {
     /**
-     * @param FeeAmounts $feeAmounts
-     */
-    public function __construct(
-        private readonly FeeAmounts $feeAmounts
-    ) {
-    }
-
-    /**
      * Add the fees Qliro charged, and the VAT in them, to the order being placed
      *
      * @param Observer $observer
@@ -32,7 +24,8 @@ class AddFeeToOrder implements ObserverInterface
     {
         /** @var Order $order */
         $order = $observer->getData('order');
-        $fee = $this->feeAmounts->of($order);
+        $feeAmounts = new FeeAmounts();
+        $fee = $feeAmounts->of($order);
 
         if ($fee['amount'] === 0.0) {
             return;
@@ -42,7 +35,7 @@ class AddFeeToOrder implements ObserverInterface
         $order->setBaseGrandTotal($order->getBaseGrandTotal() + $fee['base_amount']);
         $order->setTaxAmount($order->getTaxAmount() + $fee['tax']);
         $order->setBaseTaxAmount($order->getBaseTaxAmount() + $fee['base_tax']);
-        $this->feeAmounts->markBookedInFull($order);
+        $feeAmounts->markBookedInFull($order);
         $this->addToAppliedTaxes($order, $fee);
     }
 
@@ -88,5 +81,7 @@ class AddFeeToOrder implements ObserverInterface
             ],
         ];
         $attributes->setAppliedTaxes($taxes);
+        // Unset on a cart without tax, and Magento then saves none of these
+        $attributes->setConvertingFromQuote(true);
     }
 }

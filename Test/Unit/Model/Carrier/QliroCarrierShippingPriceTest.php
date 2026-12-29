@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace Qliro\QliroOne\Test\Unit\Model\Carrier;
 
+use Magento\Directory\Model\Currency;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\DataObject;
 use Magento\Framework\Exception\NoSuchEntityException;
@@ -54,6 +55,8 @@ class QliroCarrierShippingPriceTest extends TestCase
             ] as $case => [$stored, $amount, $save]) {
                 $cases[$provider . ' update ' . $case] = [$class, $provider, $amount, false, true, $stored, $save];
             }
+            // 49 of the buyer's currency at 11 to one of the base currency
+            $cases[$provider . ' in another currency'] = [$class, $provider, 49.0, false, false, null, false, 11.0];
         }
         return $cases;
     }
@@ -66,7 +69,8 @@ class QliroCarrierShippingPriceTest extends TestCase
         bool $missingLink,
         bool $updateReceived = false,
         float|string|null $storedAmount = null,
-        bool $save = false
+        bool $save = false,
+        float $currencyRate = 1.0
     ): void {
         $scopeConfig = $this->createStub(ScopeConfigInterface::class);
         $scopeConfig->method('isSetFlag')->willReturn(true);
@@ -129,12 +133,18 @@ class QliroCarrierShippingPriceTest extends TestCase
             $qliroConfig
         );
 
-        $result = $carrier->collectRates(new RateRequest(['all_items' => [$item]]));
+        $baseCurrency = $this->createStub(Currency::class);
+        $baseCurrency->method('getRate')->willReturn($currencyRate);
+        $result = $carrier->collectRates(new RateRequest([
+            'all_items' => [$item],
+            'base_currency' => $baseCurrency,
+            'package_currency' => $this->createStub(Currency::class),
+        ]));
 
         self::assertInstanceOf(Result::class, $result);
         self::assertCount(1, $result->getAllRates());
         $rate = $result->getAllRates()[0];
-        $expected = $amount ?? 999999999.0;
+        $expected = $currencyRate === 1.0 ? $amount ?? 999999999.0 : 4.4545;
         self::assertSame($expected, $rate->getPrice());
         self::assertEquals($expected, $rate->getCost());
         if ($updateReceived) {

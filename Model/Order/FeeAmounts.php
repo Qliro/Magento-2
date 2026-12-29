@@ -51,6 +51,24 @@ class FeeAmounts
     }
 
     /**
+     * The price a fee row shows. Beside a tax row that holds the VAT of the fee it is the one without
+     * VAT, unless the store shows its subtotals with tax
+     *
+     * @param array $fee
+     * @param Order $order
+     * @param bool $isInclTax
+     * @return float
+     */
+    public function shown(array $fee, Order $order, bool $isInclTax): float
+    {
+        $key = $isInclTax || !isset($fee['PricePerItemExVat']) || !$this->isBookedInFull($order)
+            ? 'PricePerItemIncVat'
+            : 'PricePerItemExVat';
+
+        return (float)($fee[$key] ?? 0);
+    }
+
+    /**
      * @param Order $order
      * @return bool
      */
