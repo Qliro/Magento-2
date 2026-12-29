@@ -146,7 +146,7 @@ class PlaceOrderLineDifferencesTest extends TestCase
         $this->cartHolds([$this->line('518:SKU-A', 1)]);
         $payment = $this->createMock(OrderPayment::class);
         $order = $this->order($payment);
-        $this->orderPlacer->method('place')->willReturn($order);
+        $this->placedOrderFinder->method('find')->willReturn($order);
         $deniedIn = null;
         $payment->expects(self::once())->method('deny')
             ->willReturnCallback(function () use ($order, $payment, &$deniedIn) {

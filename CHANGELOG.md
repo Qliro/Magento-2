@@ -1,5 +1,25 @@
 # Change Log
 
+## [1.9.10] - 2026-12-29
+
+### Security
+
+- Downloading the logs and the settings in the admin checks the login and the "QliroOne Download Logs" permission again, as it did before 1.6.7
+- The settings file hides replaced API keys, as it does the current ones
+- The cookie that brings a buyer back to the pending page is signed, so it opens only the order the store wrote into it. A payment under way during the upgrade is still placed, but its buyer can land in the cart instead of on the success page
+
+### Fixed
+
+- A log or settings download that fails brings the admin back to the settings with a message instead of an error page
+- Magento no longer renders its own checkout behind the redirect to the Qliro checkout
+- The minicart is refreshed after a Qliro order instead of showing the paid cart
+- Fees from Qliro are added to the base totals of the order too, converted at the order's rate on the order, its invoices and credit memos, and their VAT is in the tax amounts and the tax report. The fee row shows the price without VAT where subtotals are shown without tax, so the rows add up. Documents of orders placed before the upgrade are totalled as before
+- A checkout status push is refused, for Qliro to send again, when the status cannot be read from Qliro. The pushed status was applied before
+- A purchase Qliro refused before the store had an order no longer places one just to cancel it, and the buyer keeps the cart
+- The lock on the cart, login and logout during a payment ends after 30 minutes, and its message names the checkout as the way out (new `locked_at` column)
+- With Unifaun or Ingrid the order gets the delivery price Qliro charges, not the one the browser sent
+- With Unifaun or Ingrid a delivery price in another currency than the store's base currency was converted twice
+
 ## [1.9.9] - 2026-12-23
 
 ### Fixed

@@ -8,8 +8,10 @@ declare(strict_types=1);
 namespace Qliro\QliroOne\Model\QliroOrder;
 
 use Magento\Framework\DataObject;
+use Magento\Sales\Model\Order;
 use Magento\Tax\Model\Config as TaxConfig;
 use Qliro\QliroOne\Model\Logger\Manager as LogManager;
+use Qliro\QliroOne\Model\Order\FeeAmounts;
 
 /**
  * Owns the three price fields of the discount line sent to Qliro, for the checkout and for order
@@ -122,7 +124,14 @@ class DiscountAmountResolver
         $vatOnLines = (float)$totals->getData('subtotal_incl_tax') - (float)$totals->getData('subtotal')
             + (float)$totals->getData('shipping_incl_tax') - (float)$totals->getData('shipping_amount');
 
-        $vat = $this->round($vatOnLines - (float)$totals->getData('tax_amount'));
+        $tax = (float)$totals->getData('tax_amount');
+
+        // The tax of an order holds the VAT of the fee, which is not on these lines
+        if ($totals instanceof Order && (new FeeAmounts())->isBookedInFull($totals)) {
+            $tax -= (new FeeAmounts())->of($totals)['tax'];
+        }
+
+        $vat = $this->round($vatOnLines - $tax);
 
         if ($vat <= self::EPSILON) {
             return 0.0;

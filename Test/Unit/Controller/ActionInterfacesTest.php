@@ -57,6 +57,28 @@ class ActionInterfacesTest extends TestCase
     }
 
     /**
+     * Magento checks the login, the permission and the URL key only on its own backend action
+     */
+    public function testEveryAdminControllerChecksThePermission(): void
+    {
+        $admin = array_filter(
+            $this->controllerClasses(),
+            fn (string $class): bool => str_contains($class, '\\Controller\\Adminhtml\\')
+        );
+
+        self::assertNotEmpty($admin);
+
+        foreach ($admin as $class) {
+            self::assertTrue(is_subclass_of($class, BackendAction::class), $class . ' is open without a login');
+            self::assertNotSame(
+                BackendAction::ADMIN_RESOURCE,
+                constant($class . '::ADMIN_RESOURCE'),
+                $class . ' is open to every admin'
+            );
+        }
+    }
+
+    /**
      * A helper or property of the old base, `$this->getRequest()` above all, is a fatal on a class off it, and
      * a branch written against the old base can bring one back in a merge without a conflict
      */

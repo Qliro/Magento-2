@@ -339,10 +339,10 @@ class Repository implements LinkRepositoryInterface
     public function lock(int $quoteId): LinkInterface
     {
         $link = $this->getByQuoteId($quoteId);
-        if (!$link->getIsLocked()) {
-            $link->setIsLocked(true);
-            $this->save($link);
-        }
+        // Also when it is locked already, another payment attempt has started
+        $link->setIsLocked(true);
+        $link->setLockedAt($this->dateTime->gmtDate());
+        $this->save($link);
 
         return $link;
     }
@@ -366,6 +366,7 @@ class Repository implements LinkRepositoryInterface
 
         if ($link->getIsLocked() || $clearValidation) {
             $link->setIsLocked(false);
+            $link->setLockedAt(null);
 
             if ($clearValidation) {
                 $link->setValidatedAt(null);

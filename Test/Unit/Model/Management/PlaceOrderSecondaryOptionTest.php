@@ -16,6 +16,7 @@ use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Config as OrderConfig;
 use Magento\Sales\Model\Order\Email\Sender\OrderSender;
 use Magento\Sales\Model\Order\Payment as OrderPayment;
+use Magento\Tax\Helper\Data as TaxHelper;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Qliro\QliroOne\Api\Client\MerchantInterface;
@@ -59,6 +60,8 @@ class PlaceOrderSecondaryOptionTest extends TestCase
     private string $quoteMethod = self::METHOD;
     private string $integration = '';
     private array $debugLogs = [];
+    private bool $pricesIncludeTax = true;
+    private ?float $linkPrice = null;
 
     public function testSavesTheOptionOnTheOrder(): void
     {
@@ -114,6 +117,46 @@ class PlaceOrderSecondaryOptionTest extends TestCase
         self::assertSame([self::METHOD], $mismatch['extra']['qliro_line_references']);
     }
 
+    /**
+     * @dataProvider deliveryPrices
+     */
+    public function testUnifaunAndIngridOrdersGetThePriceQliroCharges(
+        string $integration,
+        bool $pricesIncludeTax,
+        ?float $kept,
+        float $expected
+    ): void {
+        $this->integration = $integration;
+        $this->pricesIncludeTax = $pricesIncludeTax;
+        $this->linkPrice = $kept;
+        $line = $this->shippingLine([]);
+        $line->setPricePerItemIncVat(49.0);
+        $line->setPricePerItemExVat(39.2);
+
+        $this->place($line);
+
+        self::assertSame($expected, $this->linkPrice);
+    }
+
+    public static function deliveryPrices(): array
+    {
+        return [
+            'lowered in the browser' => ['unifaun', true, 1.0, 49.0],
+            'prices without VAT' => ['ingrid', false, 1.0, 39.2],
+            'never stored' => ['ingrid', true, null, 49.0],
+            'the same price' => ['unifaun', true, 49.0, 49.0],
+            'no integration' => ['', true, 1.0, 1.0],
+        ];
+    }
+
+    private function taxHelper(): TaxHelper
+    {
+        $helper = $this->createMock(TaxHelper::class);
+        $helper->method('shippingPriceIncludesTax')->willReturnCallback(fn () => $this->pricesIncludeTax);
+
+        return $helper;
+    }
+
     private function place(Item $shippingLine): void
     {
         $line = new Item();
@@ -127,6 +170,18 @@ class PlaceOrderSecondaryOptionTest extends TestCase
         $link->method('getQliroOrderId')->willReturn('900200');
         $link->method('getQuoteId')->willReturn(17);
         $link->method('getQliroOrderStatus')->willReturn(CheckoutStatusInterface::STATUS_IN_PROCESS);
+
+        foreach (['Unifaun', 'Ingrid'] as $integration) {
+            $link->method('get' . $integration . 'ShippingAmount')->willReturnCallback(fn () => $this->linkPrice);
+            $link->method('set' . $integration . 'ShippingAmount')->willReturnCallback(
+                function ($price) use ($link, $integration) {
+                    self::assertSame($this->integration, strtolower($integration));
+                    $this->linkPrice = $price;
+
+                    return $link;
+                }
+            );
+        }
 
         $qliroOrder = $this->createMock(QliroOrderInterface::class);
         $qliroOrder->method('getOrderId')->willReturn('900200');
@@ -259,7 +314,8 @@ class PlaceOrderSecondaryOptionTest extends TestCase
             $orderItemsBuilder,
             new LineDifferences(),
             stateStatus: $this->createMock(StateStatus::class),
-            merchantReference: $this->createMock(MerchantReference::class)
+            merchantReference: $this->createMock(MerchantReference::class),
+            taxHelper: $this->taxHelper()
         );
     }
 }

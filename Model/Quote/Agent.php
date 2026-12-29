@@ -8,6 +8,8 @@ declare(strict_types=1);
 namespace Qliro\QliroOne\Model\Quote;
 
 use Magento\Checkout\Model\Session;
+use Magento\Framework\App\ObjectManager;
+use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Stdlib\Cookie\CookieMetadataFactory;
 use Magento\Framework\Stdlib\CookieManagerInterface;
@@ -59,6 +61,8 @@ class Agent
      */
     private $cookieMetadataFactory;
 
+    private EncryptorInterface $encryptor;
+
     /**
      * Inject dependnecies
      *
@@ -68,6 +72,7 @@ class Agent
      * @param \Qliro\QliroOne\Api\LinkRepositoryInterface $linkRepository
      * @param \Magento\Quote\Api\CartRepositoryInterface $quoteRepository
      * @param \Qliro\QliroOne\Model\Logger\Manager $logManager
+     * @param EncryptorInterface|null $encryptor
      */
     public function __construct(
         Session $checkoutSession,
@@ -75,7 +80,8 @@ class Agent
         CookieMetadataFactory $cookieMetadataFactory,
         LinkRepositoryInterface $linkRepository,
         CartRepositoryInterface $quoteRepository,
-        Manager $logManager
+        Manager $logManager,
+        ?EncryptorInterface $encryptor = null
     ) {
         $this->checkoutSession = $checkoutSession;
         $this->cookieManager = $cookieManager;
@@ -83,6 +89,8 @@ class Agent
         $this->linkRepository = $linkRepository;
         $this->quoteRepository = $quoteRepository;
         $this->logManager = $logManager;
+        // Optional so a store constructing this class with the old signature keeps working
+        $this->encryptor = $encryptor ?? ObjectManager::getInstance()->get(EncryptorInterface::class);
     }
 
     /**
@@ -103,7 +111,11 @@ class Agent
             $cookieMetadata->setDuration(self::COOKIE_LIFETIME);
             $cookieMetadata->setPath('/');
 
-            $this->cookieManager->setPublicCookie(self::COOKIE_NAME, $merchantReference, $cookieMetadata);
+            $this->cookieManager->setPublicCookie(
+                self::COOKIE_NAME,
+                $merchantReference . '.' . $this->signature((string)$merchantReference),
+                $cookieMetadata
+            );
         } catch (\Exception $exception) {
             $this->logManager->critical(
                 $exception,
@@ -138,7 +150,7 @@ class Agent
             $quote = null;
 
             try {
-                $merchantReference = $this->cookieManager->getCookie(self::COOKIE_NAME);
+                $merchantReference = $this->readReference();
 
                 // No cookie is an ordinary visit to the page rather than a failure, and a lookup
                 // for a reference of `null` can only throw. It threw at a critical, once per
@@ -180,7 +192,7 @@ class Agent
     public function clear()
     {
         $this->logManager->addTag('cookies');
-        $merchantReference = $this->cookieManager->getCookie(self::COOKIE_NAME);
+        $merchantReference = $this->readReference();
 
         if ($merchantReference) {
             $this->logManager->setMerchantReference($merchantReference);
@@ -203,6 +215,35 @@ class Agent
         }
 
         $this->logManager->removeTag('cookies');
+    }
+
+    /**
+     * The reference in the cookie, null unless this store signed it: a reference can be a plain
+     * order number, and the cookie opens the order it names
+     *
+     * @return string|null
+     */
+    private function readReference(): ?string
+    {
+        $cookie = (string)$this->cookieManager->getCookie(self::COOKIE_NAME);
+        $separator = strrpos($cookie, '.');
+
+        if (!$separator) {
+            return null;
+        }
+
+        $reference = substr($cookie, 0, $separator);
+
+        return hash_equals($this->signature($reference), substr($cookie, $separator + 1)) ? $reference : null;
+    }
+
+    /**
+     * @param string $reference
+     * @return string
+     */
+    private function signature(string $reference): string
+    {
+        return $this->encryptor->hash(self::COOKIE_NAME . '|' . $reference);
     }
 
     /**

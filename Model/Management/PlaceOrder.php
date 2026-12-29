@@ -21,6 +21,7 @@ use Qliro\QliroOne\Api\LinkRepositoryInterface;
 use Qliro\QliroOne\Model\Config;
 use Qliro\QliroOne\Model\ContainerMapper;
 use Qliro\QliroOne\Model\Exception\OrderPlacementPendingException;
+use Qliro\QliroOne\Model\Exception\OrderRefusedException;
 use Qliro\QliroOne\Model\Logger\Manager as LogManager;
 use Qliro\QliroOne\Model\Order\OrderPlacer;
 use Qliro\QliroOne\Model\Order\OrganizationNumber;
@@ -39,6 +40,7 @@ use Qliro\QliroOne\Model\ResourceModel\Lock;
 use Qliro\QliroOne\Model\Exception\TerminalException;
 use Qliro\QliroOne\Model\Exception\FailToLockException;
 use Magento\Sales\Model\Order\Email\Sender\OrderSender;
+use Magento\Tax\Helper\Data as TaxHelper;
 use Qliro\QliroOne\Api\Data\LinkInterface;
 use Qliro\QliroOne\Observer\HoldOrderConfirmation;
 use Qliro\QliroOne\Service\RecurringPayments\Data as RecurringDataService;
@@ -162,6 +164,11 @@ class PlaceOrder extends AbstractManagement
     private ?ShippingProviderUpdate $shippingProviderUpdate;
 
     /**
+     * @var TaxHelper|null
+     */
+    private ?TaxHelper $taxHelper;
+
+    /**
      * Inject dependencies
      *
      * @param Config $qliroConfig
@@ -189,6 +196,7 @@ class PlaceOrder extends AbstractManagement
      * @param StateStatus|null $stateStatus
      * @param MerchantReference|null $merchantReference
      * @param ShippingProviderUpdate|null $shippingProviderUpdate
+     * @param TaxHelper|null $taxHelper
      */
     // @phpstan-ignore constructor.unusedParameter, constructor.unusedParameter (kept for the signature)
     public function __construct(
@@ -216,7 +224,8 @@ class PlaceOrder extends AbstractManagement
         ?QuoteCurrency $quoteCurrency = null,
         ?StateStatus $stateStatus = null,
         ?MerchantReference $merchantReference = null,
-        ?ShippingProviderUpdate $shippingProviderUpdate = null
+        ?ShippingProviderUpdate $shippingProviderUpdate = null,
+        ?TaxHelper $taxHelper = null
     ) {
         $this->qliroConfig = $qliroConfig;
         $this->merchantApi = $merchantApi;
@@ -244,6 +253,7 @@ class PlaceOrder extends AbstractManagement
         $this->merchantReference = $merchantReference
             ?? ObjectManager::getInstance()->get(MerchantReference::class);
         $this->shippingProviderUpdate = $shippingProviderUpdate;
+        $this->taxHelper = $taxHelper;
     }
 
     /**
@@ -342,15 +352,17 @@ class PlaceOrder extends AbstractManagement
                     throw $exception;
                 } catch (\Throwable $exception) {
                     // Throwable, so a PHP error does not leave the lock held for its full expiry
-                    $this->logManager->critical(
-                        $exception,
-                        [
-                            'extra' => [
-                                'quote_id' => $quoteId,
-                                'qliro_order_id' => $qliroOrderId,
-                            ],
-                        ]
-                    );
+                    if (!$this->isRefusal($exception)) {
+                        $this->logManager->critical(
+                            $exception,
+                            [
+                                'extra' => [
+                                    'quote_id' => $quoteId,
+                                    'qliro_order_id' => $qliroOrderId,
+                                ],
+                            ]
+                        );
+                    }
                     if ($holdsLock) {
                         $this->lock->unlock($qliroOrderId);
                     }
@@ -382,21 +394,40 @@ class PlaceOrder extends AbstractManagement
             );
             throw new TerminalException('Failed to link current session with Qliro One order', (int) $exception->getCode(), $exception);
         } catch (\Exception $exception) {
-            $this->logManager->critical(
-                $exception,
-                [
-                    'extra' => [
-                        'quote_id' => $quoteId,
-                        'order_id' => $orderId ?? null,
-                        'qliro_order_id' => $qliroOrderId ?? null,
-                    ],
-                ]
-            );
+            if (!$this->isRefusal($exception)) {
+                $this->logManager->critical(
+                    $exception,
+                    [
+                        'extra' => [
+                            'quote_id' => $quoteId,
+                            'order_id' => $orderId ?? null,
+                            'qliro_order_id' => $qliroOrderId ?? null,
+                        ],
+                    ]
+                );
+            }
 
             throw new TerminalException('Something went wrong during order placement polling', (int) $exception->getCode(), $exception);
         }
 
         return $order;
+    }
+
+    /**
+     * Whether Qliro refused the purchase, which execute() has logged already
+     *
+     * @param \Throwable $exception
+     * @return bool
+     */
+    private function isRefusal(\Throwable $exception): bool
+    {
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof OrderRefusedException) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -484,6 +515,8 @@ class PlaceOrder extends AbstractManagement
                             Config::QLIROONE_ADDITIONAL_INFO_LINES_DIFFER
                         );
                         $lineDifferences = $heldBefore ? [] : $this->compareLines($qliroOrder);
+                    } elseif ($qliroOrder->getCustomerCheckoutStatus() === CheckoutStatusInterface::STATUS_REFUSED) {
+                        throw new OrderRefusedException(__('Qliro refused the purchase, no order is placed'));
                     } else {
                         $order = $this->placeFromQuote($link, $qliroOrder, $lineDifferences);
                     }
@@ -525,6 +558,13 @@ class PlaceOrder extends AbstractManagement
                 }
 
                 $this->applyQliroOrderStatus($order, $link);
+            } catch (OrderRefusedException $exception) {
+                // The link stays, so opening the checkout again replaces the refused Qliro order
+                $this->logManager->notice($exception->getMessage(), ['extra' => ['qliro_order_id' => $qliroOrderId]]);
+                $link->setMessage($exception->getMessage());
+                $this->linkRepository->save($link);
+
+                throw $exception;
             } catch (\Exception $exception) {
                 $this->logManager->debug('Failed to place order from quote: ' . $this->getQuote()->getId() . PHP_EOL . $exception->getMessage());
                 // The link stays active, so Qliro's next callback or the buyer's next poll tries
@@ -544,6 +584,8 @@ class PlaceOrder extends AbstractManagement
 
                 throw $exception;
             }
+        } catch (OrderRefusedException $exception) {
+            throw new TerminalException($exception->getMessage(), 0, $exception);
         } catch (\Exception $exception) {
             $this->logManager->critical(
                 $exception,
@@ -647,6 +689,7 @@ class PlaceOrder extends AbstractManagement
         );
         $this->recordReservedDiscount($qliroOrder);
         $this->addAdditionalShippingInfoToQuote($qliroOrder);
+        $this->takeTheShippingPriceFromQliro($link, $qliroOrder);
         $this->quoteManagement->setQuote($this->getQuote())->recalculateAndSaveQuote();
         $this->logShippingMismatch($qliroOrder);
         // Placing loads the quote just saved again, so the order holds these lines
@@ -655,6 +698,55 @@ class PlaceOrder extends AbstractManagement
         $this->logManager->debug('Starting to place order from quote: ' . $this->getQuote()->getId());
 
         return $this->orderPlacer->place($this->getQuote());
+    }
+
+    /**
+     * With Unifaun and Ingrid the link holds the price the browser sent, the order gets Qliro's own
+     *
+     * @param LinkInterface $link
+     * @param QliroOrderInterface $qliroOrder
+     * @return void
+     */
+    private function takeTheShippingPriceFromQliro(LinkInterface $link, QliroOrderInterface $qliroOrder): void
+    {
+        $storeId = $this->getQuote()->getStoreId();
+        $isUnifaun = $this->qliroConfig->isUnifaunEnabled($storeId);
+
+        if ($this->getQuote()->isVirtual() || (!$isUnifaun && !$this->qliroConfig->isIngridEnabled($storeId))) {
+            return;
+        }
+
+        $this->taxHelper ??= ObjectManager::getInstance()->get(TaxHelper::class);
+        $includesTax = $this->taxHelper->shippingPriceIncludesTax($storeId);
+        $price = null;
+
+        foreach ((array)$qliroOrder->getOrderItems() as $item) {
+            if ($item->getType() === QliroOrderItemInterface::TYPE_SHIPPING) {
+                $price += (float)$item->getQuantity()
+                    * (float)($includesTax ? $item->getPricePerItemIncVat() : $item->getPricePerItemExVat());
+            }
+        }
+
+        $kept = $isUnifaun ? $link->getUnifaunShippingAmount() : $link->getIngridShippingAmount();
+
+        if ($price === null || ($kept !== null && abs((float)$kept - $price) < 0.005)) {
+            return;
+        }
+
+        $this->logManager->notice(
+            'The delivery price of the cart is not the one Qliro charges, the order gets the one of Qliro',
+            ['extra' => ['quote_id' => $link->getQuoteId(), 'cart_price' => $kept, 'qliro_price' => $price]]
+        );
+
+        if ($isUnifaun) {
+            $link->setUnifaunShippingAmount($price);
+        }
+
+        if ($this->qliroConfig->isIngridEnabled($storeId)) {
+            $link->setIngridShippingAmount($price);
+        }
+
+        $this->linkRepository->save($link);
     }
 
     /**

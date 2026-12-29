@@ -24,6 +24,7 @@
     "qliroone_link": {
         "column": {
             "ingrid_shipping_amount": true,
+            "locked_at": true,
             "guest_email_hash": true
         }
     },

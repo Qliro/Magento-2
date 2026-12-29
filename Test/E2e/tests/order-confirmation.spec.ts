@@ -1,11 +1,11 @@
 import { APIRequestContext, expect, test } from '@playwright/test';
-import { runSeeder } from '../seeder';
+import { holdStatus, runSeeder } from '../seeder';
 
 /**
  * The order confirmation goes out once Qliro approves the purchase, never while it is in review
  * or after a refusal. Orders are placed through the module with a Qliro order fixture, the later
- * status comes in on the store's own checkoutStatus callback. Qliro does not know these orders,
- * so the callback keeps the status it was sent.
+ * status comes in on the store's own checkoutStatus callback. Qliro does not know these orders, so
+ * the fixture module QliroE2e_HeldStatus answers for it.
  *
  * Reads the store's mail from a MailCatcher, `MAGENTO_MAIL_URL`, and needs
  * `Test/E2e/seed/order-confirmation.php` in the store's `var/` and `sales_email/general/async_sending 0`,
@@ -35,6 +35,7 @@ async function confirmations(request: APIRequestContext, email: string): Promise
 }
 
 async function callback(request: APIRequestContext, order: Placed, status: string): Promise<void> {
+  holdStatus(order.qliroOrderId, status);
   const response = await request.post(`/checkout/qliro_callback/checkoutStatus?token=${order.callbackToken}`, {
     data: { OrderId: order.qliroOrderId, MerchantReference: order.reference, Status: status },
   });

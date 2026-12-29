@@ -60,7 +60,7 @@ class Totals extends Template
         $qlirooneFees = $order->getPayment()->getAdditionalInformation('qliroone_fees');
         if (is_array($qlirooneFees)) {
             foreach ($qlirooneFees as $qlirooneFee) {
-                $fee = $this->fee->feeToFeeObject($qlirooneFee);
+                $fee = $this->fee->feeToFeeObject($qlirooneFee, $order);
                 $parent->addTotalBefore($fee, 'sub_total');
             }
         }

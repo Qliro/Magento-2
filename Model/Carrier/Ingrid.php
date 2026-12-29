@@ -97,22 +97,23 @@ class Ingrid extends \Magento\Shipping\Model\Carrier\AbstractCarrier implements
     }
 
     /**
+     * @param RateRequest $request
      * @return float
      */
-    private function getShippingPrice()
+    private function getShippingPrice(RateRequest $request)
     {
         $quoteId = $this->quoteId;
         try {
             $link = $this->linkRepository->getByQuoteId($quoteId);
             if ($link->getIngridShippingAmount() !== null) {
-                $shippingPrice = $link->getIngridShippingAmount();
+                $shippingPrice = $this->toBaseCurrency((float)$link->getIngridShippingAmount(), $request);
             } else {
                 $configPrice = $this->getConfigData('price');
-                $shippingPrice = $this->getFinalPriceWithHandlingFee($configPrice);
+                $shippingPrice = round((float)$this->getFinalPriceWithHandlingFee($configPrice), 2);
             }
         } catch (\Exception $exception) {
             $configPrice = $this->getConfigData('price');
-            $shippingPrice = $this->getFinalPriceWithHandlingFee($configPrice);
+            $shippingPrice = round((float)$this->getFinalPriceWithHandlingFee($configPrice), 2);
         }
 
         return $shippingPrice;
@@ -142,9 +143,10 @@ class Ingrid extends \Magento\Shipping\Model\Carrier\AbstractCarrier implements
         $method->setMethodTitle($this->getConfigData('name'));
         $this->applyTitlesFromDescription($this->resolveQuote($request), $method, 'Ingrid');
 
-        $amount = $this->getShippingPrice();
+        $amount = $this->getShippingPrice($request);
 
-        $method->setPrice($amount);
+        // Not setPrice(), which rounds: a converted price has to come back to the same amount
+        $method->setData('price', $amount);
         $method->setCost($amount);
 
         $result->append($method);

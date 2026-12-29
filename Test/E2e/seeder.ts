@@ -13,3 +13,13 @@ export function runSeeder<T>(script: string, args: string[]): T {
 
   return JSON.parse(output.slice(output.indexOf('{')));
 }
+
+/**
+ * Makes Qliro hold this status for a seeded order, needs the fixture module QliroE2e_HeldStatus
+ */
+export function holdStatus(qliroOrderId: number, status: string): void {
+  execFileSync('docker', [
+    'exec', config.container, 'sh', '-c',
+    `cd /var/www/html/var && mkdir -p qliro-e2e-status && printf %s ${status} > qliro-e2e-status/${qliroOrderId}`,
+  ]);
+}

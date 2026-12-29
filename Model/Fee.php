@@ -7,6 +7,10 @@ declare(strict_types=1);
 
 namespace Qliro\QliroOne\Model;
 
+use Magento\Framework\App\ObjectManager;
+use Magento\Sales\Model\Order;
+use Magento\Tax\Model\Config as TaxConfig;
+use Qliro\QliroOne\Model\Order\FeeAmounts;
 use Magento\Checkout\Model\Session;
 use Magento\Customer\Api\Data\AddressInterfaceFactory;
 use Magento\Customer\Api\Data\RegionInterfaceFactory;
@@ -99,6 +103,8 @@ class Fee
      */
     private $dataObjectFactory;
 
+    private TaxConfig $taxConfig;
+
     /**
      * Fee constructor.
      *
@@ -116,6 +122,7 @@ class Fee
      * @param RegionInterfaceFactory $regionFactory
      * @param GroupRepositoryInterface $customerGroupRepository
      * @param DataObjectFactory $dataObjectFactory
+     * @param TaxConfig|null $taxConfig
      */
     public function __construct(
         Config $config,
@@ -131,7 +138,8 @@ class Fee
         AddressInterfaceFactory $addressFactory,
         RegionInterfaceFactory $regionFactory,
         GroupRepositoryInterface $customerGroupRepository,
-        DataObjectFactory $dataObjectFactory
+        DataObjectFactory $dataObjectFactory,
+        ?TaxConfig $taxConfig = null
     ) {
         $this->config = $config;
         $this->checkoutSession = $checkoutSession;
@@ -147,6 +155,8 @@ class Fee
         $this->regionFactory = $regionFactory;
         $this->customerGroupRepository = $customerGroupRepository;
         $this->dataObjectFactory = $dataObjectFactory;
+        // Optional so a store constructing this class with the old signature keeps working
+        $this->taxConfig = $taxConfig ?? ObjectManager::getInstance()->get(TaxConfig::class);
     }
 
     /**
@@ -290,15 +300,23 @@ class Fee
      * Convert a fee array to a fee object
      *
      * @param array $qlirooneFee
+     * @param Order|null $order The order the row is shown for
      * @return \Magento\Framework\DataObject
      */
-    public function feeToFeeObject($qlirooneFee)
+    public function feeToFeeObject($qlirooneFee, ?Order $order = null)
     {
+        $value = $order
+            ? (new FeeAmounts())->shown(
+                $qlirooneFee,
+                $order,
+                $this->taxConfig->displaySalesSubtotalInclTax($order->getStoreId())
+            )
+            : $qlirooneFee['PricePerItemIncVat'];
         $feeObject = $this->dataObjectFactory->create();
         $feeObject->setData([
             'code' => $qlirooneFee['MerchantReference'],
             'strong' => false,
-            'value' => $qlirooneFee['PricePerItemIncVat'],
+            'value' => $value,
             'label' => $qlirooneFee['Description'],
         ]);
         return $feeObject;

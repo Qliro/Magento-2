@@ -21,6 +21,7 @@ use Qliro\QliroOne\Model\Logger\Manager as LogManager;
 use Qliro\QliroOne\Model\ResourceModel\Lock;
 use Qliro\QliroOne\Model\Exception\TerminalException;
 use Qliro\QliroOne\Model\Exception\FailToLockException;
+use Qliro\QliroOne\Model\Exception\OrderRefusedException;
 
 /**
  * QliroOne management class
@@ -295,6 +296,11 @@ class CheckoutStatus extends AbstractManagement
             $qliroOrder = $this->merchantApi->getOrder($qliroOrderId, Config::API_PROFILE_BACKGROUND);
             $this->placeOrder->execute($qliroOrder);
         } catch (\Exception $exception) {
+            if ($exception->getPrevious() instanceof OrderRefusedException) {
+                // Acknowledged, sending it again would change nothing
+                return $this->checkoutStatusRespond(CheckoutStatusResponseInterface::RESPONSE_RECEIVED);
+            }
+
             $this->logManager->critical(
                 'Order placement failed: ' . $exception->getMessage(),
                 [
@@ -456,46 +462,39 @@ class CheckoutStatus extends AbstractManagement
     }
 
     /**
-     * Resolves the effective checkout status by fetching the status from the Qliro order API
-     * or falling back to a provided status if the API call fails or returns an empty status.
+     * The status Qliro holds now. The pushed one is never applied on its own: a failed lookup refuses
+     * the push, and Qliro sends a refused push again
      *
-     * @param string $qliroOrderId The identifier of the Qliro order to fetch the checkout status for.
-     * @param string $fallbackStatus The fallback status to be used if the API call fails or no status is returned.
-     * @return string The resolved effective checkout status, either fetched from the API or the fallback status.
+     * @param string $qliroOrderId
+     * @param string $callbackStatus
+     * @return string
+     * @throws TerminalException
      */
-    private function resolveEffectiveCheckoutStatus($qliroOrderId, $fallbackStatus): string
+    private function resolveEffectiveCheckoutStatus($qliroOrderId, $callbackStatus): string
     {
         try {
             $qliroOrder = $this->merchantApi->getOrder($qliroOrderId, Config::API_PROFILE_BACKGROUND);
-            $apiStatus = $qliroOrder ? (string)$qliroOrder->getCustomerCheckoutStatus() : '';
-
-            $this->logManager->info(
-                'Resolved effective checkout status',
-                [
-                    'extra' => [
-                        'qliro_order_id' => $qliroOrderId,
-                        'callback_status' => $fallbackStatus,
-                        'api_status' => $apiStatus,
-                    ],
-                ]
-            );
-
-            if ($apiStatus !== '') {
-                return $apiStatus;
-            }
         } catch (\Exception $exception) {
-            $this->logManager->warning(
-                'Failed to fetch current Qliro checkout status, using callback status fallback',
-                [
-                    'extra' => [
-                        'qliro_order_id' => $qliroOrderId,
-                        'callback_status' => $fallbackStatus,
-                        'error' => $exception->getMessage(),
-                    ],
-                ]
-            );
+            throw new TerminalException('Could not read the order from Qliro', 0, $exception);
         }
 
-        return (string)$fallbackStatus;
+        $apiStatus = $qliroOrder ? (string)$qliroOrder->getCustomerCheckoutStatus() : '';
+
+        $this->logManager->info(
+            'Resolved effective checkout status',
+            [
+                'extra' => [
+                    'qliro_order_id' => $qliroOrderId,
+                    'callback_status' => $callbackStatus,
+                    'api_status' => $apiStatus,
+                ],
+            ]
+        );
+
+        if ($apiStatus === '') {
+            throw new TerminalException('Qliro returned the order without a status');
+        }
+
+        return $apiStatus;
     }
 }

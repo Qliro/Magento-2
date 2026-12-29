@@ -11,8 +11,9 @@ define([
     'mage/url',
     'mage/translate',
     'Magento_Ui/js/model/messageList',
+    'Magento_Customer/js/customer-data',
     'mage/cookies'
-], function ($, url, __, messageList) {
+], function ($, url, __, messageList, customerData) {
     'use strict';
 
     $.widget('qliro.pollPending', {
@@ -76,6 +77,7 @@ define([
                         case 'OK':
                             this.debug('[DONE]');
                             clearInterval(polling);
+                            this.dropPaidCart();
                             resolve('DONE');
                             location = url.build('checkout/qliro/success');
                             break;
@@ -93,6 +95,15 @@ define([
                     }
                 }.bind(this), 1000)
             }.bind(this))
+        },
+
+        // The order is placed on the server, so nothing else tells the browser its cart is gone
+        dropPaidCart: function() {
+            try {
+                customerData.invalidate(['cart', 'checkout-data', 'last-ordered-items']);
+            } catch (error) {
+                this.debug('Could not refresh the minicart', error);
+            }
         },
 
         debug: function(caption, data) {

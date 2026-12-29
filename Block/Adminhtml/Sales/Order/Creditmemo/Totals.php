@@ -57,7 +57,8 @@ class Totals extends Template
         /** @var CreditmemoInterface $creditMemo */
         $creditMemo = $parent->getCreditmemo();
 
-        $qlirooneFees = $creditMemo->getOrder()->getPayment()->getAdditionalInformation('qliroone_fees');
+        $order = $creditMemo->getOrder();
+        $qlirooneFees = $order->getPayment()->getAdditionalInformation('qliroone_fees');
         if (is_array($qlirooneFees)) {
             $canAddTotalRow = $this->invoiceFeeTotalValidator->setCreditMemo($creditMemo)->validate();
             foreach ($qlirooneFees as $qlirooneFee) {
@@ -65,7 +66,7 @@ class Totals extends Template
                     $qlirooneFee['PricePerItemIncVat'] = 0;
                     $qlirooneFee['PricePerItemExVat'] = 0;
                 }
-                $fee = $this->fee->feeToFeeObject($qlirooneFee);
+                $fee = $this->fee->feeToFeeObject($qlirooneFee, $order);
                 $parent->addTotalBefore($fee, 'sub_total');
             }
         }

@@ -42,6 +42,20 @@ trait TitlesFromDescription
     }
 
     /**
+     * Qliro's price is in the currency the buyer pays, a carrier answers in the base currency
+     *
+     * @param float $price
+     * @param RateRequest $request
+     * @return float
+     */
+    private function toBaseCurrency(float $price, RateRequest $request): float
+    {
+        $rate = (float)$request->getBaseCurrency()?->getRate($request->getPackageCurrency());
+
+        return $rate > 0 && $rate !== 1.0 ? round($price / $rate, 4) : round($price, 2);
+    }
+
+    /**
      * Split the description where the provider and the separator stand
      *
      * @param CartInterface|null $quote
