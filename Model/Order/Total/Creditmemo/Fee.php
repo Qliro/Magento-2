@@ -10,26 +10,26 @@ namespace Qliro\QliroOne\Model\Order\Total\Creditmemo;
 use Magento\Sales\Model\Order\Creditmemo;
 use Magento\Sales\Model\Order\Creditmemo\Total\AbstractTotal;
 use Qliro\QliroOne\Api\Admin\CreditMemo\InvoiceFeeTotalValidatorInterface;
+use Qliro\QliroOne\Model\Order\FeeAmounts;
 
+/**
+ * Returns the fees with the memo that completes the refund
+ */
 class Fee extends AbstractTotal
 {
     /**
-     * @var InvoiceFeeTotalValidatorInterface
-     */
-    private InvoiceFeeTotalValidatorInterface $invoiceFeeTotalValidator;
-
-    /**
      * @param InvoiceFeeTotalValidatorInterface $invoiceFeeTotalValidator
+     * @param FeeAmounts $feeAmounts
      * @param array $data
      */
     public function __construct(
-        InvoiceFeeTotalValidatorInterface $invoiceFeeTotalValidator,
+        private readonly InvoiceFeeTotalValidatorInterface $invoiceFeeTotalValidator,
+        private readonly FeeAmounts $feeAmounts,
         array $data = []
-    )
-    {
+    ) {
         parent::__construct($data);
-        $this->invoiceFeeTotalValidator = $invoiceFeeTotalValidator;
     }
+
     /**
      * Collect totals
      *
@@ -38,21 +38,65 @@ class Fee extends AbstractTotal
      */
     public function collect(Creditmemo $creditmemo)
     {
-        /** @var \Magento\Sales\Model\Order $order */
         $order = $creditmemo->getOrder();
-        $qlirooneFees = $order->getPayment()->getAdditionalInformation('qliroone_fees');
-        $qliroFeeTotal = 0;
+        $fee = $this->feeAmounts->of($order);
 
-        if (is_array($qlirooneFees) && $this->invoiceFeeTotalValidator->setCreditMemo($creditmemo)->validate(false)) {
-            foreach ($qlirooneFees as $qlirooneFee) {
-                $qliroFeeTotal += $qlirooneFee["PricePerItemIncVat"];
+        if ($fee['amount'] === 0.0) {
+            return $this;
+        }
+
+        $isBookedInFull = $this->feeAmounts->isBookedInFull($order);
+
+        if ($isBookedInFull) {
+            // The fee goes back whole or not at all, and the check below reads the total without it
+            $this->takeOutTheFeeTax($creditmemo, $fee['tax'], $fee['base_tax']);
+        }
+
+        if (!$this->invoiceFeeTotalValidator->setCreditMemo($creditmemo)->validate(false)) {
+            return $this;
+        }
+
+        if (!$isBookedInFull) {
+            if ($fee['amount'] > 0) {
+                $creditmemo->setGrandTotal($creditmemo->getGrandTotal() + $fee['amount']);
+                $creditmemo->setBaseGrandTotal($creditmemo->getBaseGrandTotal() + $fee['amount']);
             }
+
+            return $this;
         }
-        if ($qliroFeeTotal > 0) {
-            $creditmemo->setGrandTotal($creditmemo->getGrandTotal() + $qliroFeeTotal);
-            $creditmemo->setBaseGrandTotal($creditmemo->getBaseGrandTotal() + $qliroFeeTotal);
-        }
+
+        $creditmemo->setGrandTotal($creditmemo->getGrandTotal() + $fee['amount']);
+        $creditmemo->setBaseGrandTotal($creditmemo->getBaseGrandTotal() + $fee['base_amount']);
+        $creditmemo->setTaxAmount($creditmemo->getTaxAmount() + $fee['tax']);
+        $creditmemo->setBaseTaxAmount($creditmemo->getBaseTaxAmount() + $fee['base_tax']);
 
         return $this;
+    }
+
+    /**
+     * Magento puts all the tax left on the last memo, the VAT of the fee with it
+     *
+     * @param Creditmemo $creditmemo
+     * @param float $tax
+     * @param float $baseTax
+     * @return void
+     */
+    private function takeOutTheFeeTax(Creditmemo $creditmemo, float $tax, float $baseTax): void
+    {
+        $ownTax = (float)$creditmemo->getShippingTaxAmount();
+
+        foreach ($creditmemo->getAllItems() as $item) {
+            $ownTax += (float)$item->getTaxAmount();
+        }
+
+        // More than half of it, the rest of the difference is rounding
+        if (abs((float)$creditmemo->getTaxAmount() - $ownTax) <= abs($tax) / 2) {
+            return;
+        }
+
+        $creditmemo->setTaxAmount($creditmemo->getTaxAmount() - $tax);
+        $creditmemo->setBaseTaxAmount($creditmemo->getBaseTaxAmount() - $baseTax);
+        $creditmemo->setGrandTotal($creditmemo->getGrandTotal() - $tax);
+        $creditmemo->setBaseGrandTotal($creditmemo->getBaseGrandTotal() - $baseTax);
     }
 }
