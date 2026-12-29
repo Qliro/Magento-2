@@ -157,6 +157,16 @@ class Link extends AbstractModel implements LinkInterface
     /**
      * @inheritDoc
      */
+    public function getLockedAt(): ?string
+    {
+        $value = $this->getData(self::FIELD_LOCKED_AT);
+
+        return $value === null ? null : (string)$value;
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function getValidatedAt(): ?string
     {
         $value = $this->getData(self::FIELD_VALIDATED_AT);
@@ -282,6 +292,15 @@ class Link extends AbstractModel implements LinkInterface
     public function setIsLocked(bool $value): LinkInterface
     {
         $this->setData(self::FIELD_IS_LOCKED, $value);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function setLockedAt(?string $value): LinkInterface
+    {
+        $this->setData(self::FIELD_LOCKED_AT, $value);
         return $this;
     }
 

@@ -10,7 +10,7 @@
 "Your order is being processed","Your order is being processed"
 "Order has successfully been placed. Order ID: #%1", "Order has successfully been placed. Order ID: #%1"
 "Proceed to Qliro Checkout","Proceed to Qliro Checkout"
-"You have an ongoing Qliro payment. Please complete or cancel it before updating your cart","You have an ongoing Qliro payment. Please complete or cancel it before updating your cart"
+"You have an ongoing Qliro payment. Go to the checkout to complete or cancel it","You have an ongoing Qliro payment. Go to the checkout to complete or cancel it"
 "Qliro Order Id","Qliro Order Id"
 "Qliro Reference","Qliro Reference"
 "Payment Method Code","Payment Method Code"

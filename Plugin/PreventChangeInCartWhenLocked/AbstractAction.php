@@ -12,10 +12,16 @@ namespace Qliro\QliroOne\Plugin\PreventChangeInCartWhenLocked;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Quote\Api\Data\CartInterface;
+use Qliro\QliroOne\Api\Data\LinkInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
 
 abstract class AbstractAction
 {
+    /**
+     * Seconds the lock holds the cart, longer than a payment in a bank app takes
+     */
+    private const LOCK_LIFETIME = 1800;
+
     /**
      * @param LinkRepositoryInterface $linkRepository
      */
@@ -45,12 +51,26 @@ abstract class AbstractAction
             return false;
         }
 
-        if (!$link->getIsLocked()) {
-          return false;
+        if (!$link->getIsLocked() || $this->isExpired($link)) {
+            return false;
         }
 
         throw new LocalizedException(
-            __('You have an ongoing Qliro payment. Please complete or cancel it before updating your cart')
+            __('You have an ongoing Qliro payment. Go to the checkout to complete or cancel it')
         );
+    }
+
+    /**
+     * A payment the buyer walked away from must not hold their cart and account for good
+     *
+     * @param LinkInterface $link
+     * @return bool
+     */
+    private function isExpired(LinkInterface $link): bool
+    {
+        // A lock older than the locked_at column has only the time of its last change
+        $lockedAt = strtotime(($link->getLockedAt() ?? (string)$link->getUpdatedAt()) . ' UTC');
+
+        return $lockedAt !== false && $lockedAt < time() - self::LOCK_LIFETIME;
     }
 }
