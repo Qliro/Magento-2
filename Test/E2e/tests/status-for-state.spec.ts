@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { APIRequestContext, expect, test } from '@playwright/test';
 
 import { config } from '../playwright.config';
-import { runSeeder } from '../seeder';
+import { holdStatus, runSeeder } from '../seeder';
 import { loginToAdmin, openAdminOrder } from './support';
 
 /**
@@ -10,7 +10,8 @@ import { loginToAdmin, openAdminOrder } from './support';
  * delivers again never moves an invoiced order back. Orders are placed through the module with a
  * Qliro order fixture, later statuses come in on the store's own callbacks.
  *
- * Needs `Test/E2e/seed/status-for-state.php` in the store's `var/`.
+ * Needs `Test/E2e/seed/status-for-state.php` in the store's `var/` and the fixture module
+ * QliroE2e_HeldStatus, which answers for Qliro.
  */
 type Placed = { orderId: number; qliroOrderId: number; reference: string; callbackToken: string };
 type OrderState = { state: string; status: string; assigned: boolean; gridStatus: string };
@@ -37,6 +38,7 @@ function warnings(order: Placed): string {
 }
 
 async function checkoutStatus(request: APIRequestContext, order: Placed, status: string): Promise<void> {
+  holdStatus(order.qliroOrderId, status);
   const response = await request.post(`/checkout/qliro_callback/checkoutStatus?token=${order.callbackToken}`, {
     data: { OrderId: order.qliroOrderId, MerchantReference: order.reference, Status: status },
   });

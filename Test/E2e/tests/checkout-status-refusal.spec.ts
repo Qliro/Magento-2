@@ -41,15 +41,15 @@ test.describe('a refused checkout status push', () => {
     expect(response).toEqual({ status: 404, body: 'Link not found' });
   });
 
-  test('with a status the order cannot take names the status, and a status it can take is received', async ({ request }) => {
+  test('is not applied when Qliro does not confirm its status', async ({ request }) => {
+    // Qliro does not know the seeded order, so its status cannot be read
     const placed = seed<Placed>('placed');
+    const before = seed<Read>('read', `--qliro=${placed.qliroOrderId}`).status;
 
-    // Qliro does not know the seeded order, so the store falls back to the pushed status
-    const refused = await push(request, placed.callbackToken, placed.qliroOrderId, 'InProcess');
-    expect(refused).toEqual({ status: 500, body: 'Order status could not be applied: status InProcess' });
+    const refused = await push(request, placed.callbackToken, placed.qliroOrderId, 'Refused');
 
-    const applied = await push(request, placed.callbackToken, placed.qliroOrderId, 'Completed');
-    expect(applied).toEqual({ status: 200, body: RECEIVED });
+    expect(refused).toEqual({ status: 500, body: 'Order status could not be applied: Could not read the order from Qliro' });
+    expect(seed<Read>('read', `--qliro=${placed.qliroOrderId}`).status).toBe(before);
   });
 
   test('whose placement fails names the error and logs it, and its retry places the order', async ({ request }) => {
