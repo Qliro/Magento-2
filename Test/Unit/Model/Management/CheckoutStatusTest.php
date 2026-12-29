@@ -19,6 +19,7 @@ use Qliro\QliroOne\Api\Data\CheckoutStatusResponseInterfaceFactory;
 use Qliro\QliroOne\Api\Data\LinkInterface;
 use Qliro\QliroOne\Api\Data\QliroOrderInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
+use Qliro\QliroOne\Model\Exception\OrderRefusedException;
 use Qliro\QliroOne\Model\Exception\TerminalException;
 use Qliro\QliroOne\Model\Logger\Manager as LogManager;
 use Qliro\QliroOne\Model\Management\CheckoutStatus;
@@ -79,7 +80,7 @@ class CheckoutStatusTest extends TestCase
     public function testPlacementFailureNamesTheCauseAndLogsIt(): void
     {
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(null));
-        $this->merchantApi->method('getOrder')->willReturn($this->createMock(QliroOrderInterface::class));
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
         $this->placeOrder->method('execute')->willThrowException(
             new TerminalException("Product that you are trying to add\nis not available.")
         );
@@ -100,7 +101,7 @@ class CheckoutStatusTest extends TestCase
     public function testPlacementSucceeds(): void
     {
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(null));
-        $this->merchantApi->method('getOrder')->willReturn($this->createMock(QliroOrderInterface::class));
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
         $this->placeOrder->expects(self::once())->method('execute');
 
         $this->assertResponse($this->update(), 'received', 200);
@@ -108,6 +109,7 @@ class CheckoutStatusTest extends TestCase
 
     public function testUnhandledStatusIsNamed(): void
     {
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith(CheckoutStatusInterface::STATUS_IN_PROCESS));
         $this->linkRepository->method('getByQliroOrderId')
             ->willReturn($this->link(42, CheckoutStatusInterface::STATUS_IN_PROCESS));
         $this->orderRepository->method('get')->willReturn($this->createMock(Order::class));
@@ -122,6 +124,7 @@ class CheckoutStatusTest extends TestCase
 
     public function testFailedApplyOfAHandledStatus(): void
     {
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(42));
         $this->orderRepository->method('get')->willReturn($this->createMock(Order::class));
         $this->placeOrder->method('applyQliroOrderStatus')->willReturn(false);
@@ -131,6 +134,7 @@ class CheckoutStatusTest extends TestCase
 
     public function testMissingOrderIsStatusNotApplied(): void
     {
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(42));
         $this->orderRepository->method('get')
             ->willThrowException(new NoSuchEntityException(__('The entity that was requested doesn\'t exist.')));
@@ -144,6 +148,7 @@ class CheckoutStatusTest extends TestCase
 
     public function testAppliedStatusIsReceived(): void
     {
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(42));
         $this->orderRepository->method('get')->willReturn($this->createMock(Order::class));
         $this->placeOrder->method('applyQliroOrderStatus')->willReturn(true);
@@ -151,10 +156,58 @@ class CheckoutStatusTest extends TestCase
         $this->assertResponse($this->update(), 'received', 200);
     }
 
+    /**
+     * A push is not applied on its own word, with or without an order
+     *
+     * @dataProvider orderIds
+     */
+    public function testAFailedStatusLookupRefusesThePush(?int $orderId): void
+    {
+        $link = $this->link($orderId);
+        $link->expects(self::never())->method('setQliroOrderStatus');
+        $this->linkRepository->method('getByQliroOrderId')->willReturn($link);
+        $this->merchantApi->method('getOrder')->willThrowException(new \RuntimeException('timed out'));
+        $this->placeOrder->expects(self::never())->method('execute');
+        $this->placeOrder->expects(self::never())->method('applyQliroOrderStatus');
+
+        $this->assertResponse(
+            $this->update(),
+            'Order status could not be applied: Could not read the order from Qliro',
+            500
+        );
+    }
+
+    public function testTheStatusQliroHoldsWinsOverThePushedOne(): void
+    {
+        $link = $this->link(42);
+        $link->expects(self::once())->method('setQliroOrderStatus')->with(CheckoutStatusInterface::STATUS_ONHOLD);
+        $this->linkRepository->method('getByQliroOrderId')->willReturn($link);
+        $this->merchantApi->method('getOrder')
+            ->willReturn($this->qliroOrderWith(CheckoutStatusInterface::STATUS_ONHOLD));
+        $this->orderRepository->method('get')->willReturn($this->createMock(Order::class));
+        $this->placeOrder->method('applyQliroOrderStatus')->willReturn(true);
+
+        $this->assertResponse($this->update(), 'received', 200);
+    }
+
+    /** Qliro would send it again for as long as it is refused */
+    public function testARefusedPurchaseWithoutAnOrderIsAcknowledged(): void
+    {
+        $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(null));
+        $this->merchantApi->method('getOrder')
+            ->willReturn($this->qliroOrderWith(CheckoutStatusInterface::STATUS_REFUSED));
+        $this->placeOrder->method('execute')->willThrowException(
+            new TerminalException('refused', 0, new OrderRefusedException(__('refused')))
+        );
+
+        $this->assertResponse($this->update(CheckoutStatusInterface::STATUS_REFUSED), 'received', 200);
+    }
+
     public function testLongDetailIsCut(): void
     {
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(null));
-        $this->merchantApi->method('getOrder')->willThrowException(new \RuntimeException(str_repeat('x', 500)));
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
+        $this->placeOrder->method('execute')->willThrowException(new \RuntimeException(str_repeat('x', 500)));
 
         $response = $this->update();
 
@@ -232,7 +285,8 @@ class CheckoutStatusTest extends TestCase
     public function testFailureUnlocks(): void
     {
         $this->linkRepository->method('getByQliroOrderId')->willReturn($this->link(null));
-        $this->merchantApi->method('getOrder')->willThrowException(new \RuntimeException("bad \xC3 byte"));
+        $this->merchantApi->method('getOrder')->willReturn($this->qliroOrderWith());
+        $this->placeOrder->method('execute')->willThrowException(new \RuntimeException("bad \xC3 byte"));
         $this->lock->expects(self::once())->method('unlock');
 
         $response = $this->update();
@@ -264,7 +318,15 @@ class CheckoutStatusTest extends TestCase
         return $checkoutStatus->update($push);
     }
 
-    private function link(?int $orderId, string $status = CheckoutStatusInterface::STATUS_COMPLETED): LinkInterface
+    private function qliroOrderWith(string $status = CheckoutStatusInterface::STATUS_COMPLETED): QliroOrderInterface
+    {
+        $order = $this->createMock(QliroOrderInterface::class);
+        $order->method('getCustomerCheckoutStatus')->willReturn($status);
+
+        return $order;
+    }
+
+    private function link(?int $orderId, string $status = CheckoutStatusInterface::STATUS_COMPLETED): LinkInterface&MockObject
     {
         $link = $this->createMock(LinkInterface::class);
         $link->method('getQliroOrderId')->willReturn(self::QLIRO_ORDER_ID);

@@ -25,6 +25,7 @@ use Qliro\QliroOne\Api\Data\QliroOrderInterface;
 use Qliro\QliroOne\Api\LinkRepositoryInterface;
 use Qliro\QliroOne\Model\Config;
 use Qliro\QliroOne\Model\ContainerMapper;
+use Qliro\QliroOne\Model\Exception\OrderRefusedException;
 use Qliro\QliroOne\Model\Exception\TerminalException;
 use Qliro\QliroOne\Model\Logger\Manager as LogManager;
 use Qliro\QliroOne\Model\Management\Payment as PaymentManagement;
@@ -113,6 +114,24 @@ class PlaceOrderRetryTest extends TestCase
 
         $this->expectException(TerminalException::class);
         $this->placeOrder()->execute($this->qliroOrder);
+    }
+
+    public function testARefusedPurchasePlacesNoOrderAndKeepsTheCart(): void
+    {
+        $refused = $this->createMock(QliroOrderInterface::class);
+        $refused->method('getOrderId')->willReturn(self::QLIRO_ORDER_ID);
+        $refused->method('getCustomerCheckoutStatus')->willReturn(CheckoutStatusInterface::STATUS_REFUSED);
+
+        $this->orderPlacer->expects(self::never())->method('place');
+        $this->quoteFromOrderConverter->expects(self::never())->method('convert');
+        $this->link->expects(self::never())->method('setIsActive');
+
+        try {
+            $this->placeOrder()->execute($refused);
+            self::fail('An order was placed');
+        } catch (TerminalException $exception) {
+            self::assertInstanceOf(OrderRefusedException::class, $exception->getPrevious());
+        }
     }
 
     public static function adoptableStates(): array
