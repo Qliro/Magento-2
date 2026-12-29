@@ -1,5 +1,16 @@
 # Change Log
 
+## [1.9.10] - 2026-12-29
+
+### Security
+
+- Downloading the logs and the settings in the admin checks the login and the "QliroOne Download Logs" permission again, as it did before 1.6.7
+- The settings file hides replaced API keys, as it does the current ones
+
+### Fixed
+
+- A log or settings download that fails brings the admin back to the settings with a message instead of an error page
+
 ## [1.9.9] - 2026-12-23
 
 ### Fixed

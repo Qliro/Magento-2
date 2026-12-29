@@ -12,6 +12,7 @@ use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\ProductMetadataInterface as ProductMetadata;
 use Magento\Framework\Exception\FileSystemException;
 use Magento\Framework\Exception\LocalizedException;
+use Qliro\QliroOne\Model\Security\PreviousCredentials;
 
 /**
  * Class Exporter
@@ -22,9 +23,15 @@ class Exporter
      * Config path prefix for all Qliro_Qliroone config entries.
      */
     private const CONFIG_PATH = 'payment/qliroone/';
-    private const CONFIG_PATH_API_KEY = self::CONFIG_PATH . 'qliro_api/merchant_api_key';
 
-    private const CONFIG_PATH_API_SECRET = self::CONFIG_PATH . 'qliro_api/merchant_api_secret';
+    /**
+     * Settings whose value never leaves the store
+     */
+    private const MASKED_PATHS = [
+        PreviousCredentials::KEY_PATH,
+        PreviousCredentials::SECRET_PATH,
+        PreviousCredentials::PATH,
+    ];
 
     public const DOWLOAD_FILE_NAME = 'qliroone_logs.zip';
 
@@ -61,7 +68,7 @@ class Exporter
         $exportDir = $logDir . '/Qliro';
 
         if (!is_dir($exportDir)) {
-            mkdir($exportDir, 0777, true);
+            mkdir($exportDir, 0770, true);
         }
 
         $timestamp = date('Ymd_His');
@@ -75,8 +82,7 @@ class Exporter
         fputcsv($fp, ['scope', 'scope_id', 'path', 'value'], ',', '"', '\\');
 
         foreach ($collection as $configRow) {
-            if ($configRow->getData('path') === self::CONFIG_PATH_API_KEY ||
-                $configRow->getData('path') === self::CONFIG_PATH_API_SECRET) {
+            if (in_array($configRow->getData('path'), self::MASKED_PATHS, true)) {
                 $configRow->setData('value', '******');
             }
             fputcsv(

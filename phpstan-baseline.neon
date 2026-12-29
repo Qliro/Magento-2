@@ -211,18 +211,6 @@ parameters:
 			path: Console/UpdateOrderCommand.php
 
 		-
-			message: '#^Dead catch \- Exception is never thrown in the try block\.$#'
-			identifier: catch.neverThrown
-			count: 1
-			path: Controller/Adminhtml/Log/Download.php
-
-		-
-			message: '#^Variable \$fileName might not be defined\.$#'
-			identifier: variable.undefined
-			count: 2
-			path: Controller/Adminhtml/Log/Download.php
-
-		-
 			message: '#^Method Qliro\\QliroOne\\Controller\\Adminhtml\\Recurring\\Cancel\:\:massAction\(\) should return Magento\\Backend\\Model\\View\\Result\\Redirect but returns Magento\\Framework\\Controller\\Result\\Redirect\.$#'
 			identifier: return.type
 			count: 1
